@@ -28,17 +28,20 @@ Use Node.js 24, npm and current stable Rust with Cargo. From the repository root
 
 ```sh
 npm ci
+npm run admission
 npm run demo
 npm run demo -- --answer=40
 npm run demo -- --drop-receipt
 ```
 
-The sample asks **What is 6 × 7?** The default answer is 42. Pass a one-to-three-digit answer to change it. The disconnect option closes both sockets after grading and before sending the receipt. The simulated phone reconnects with a fresh channel and repeats the same attempt. Look for **Desktop grading runs: 1**. Combine both options to retry an incorrect answer.
+**Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. Success prints “Desktop admitted.” No real invitation or cloud account is needed.
 
-Each command starts a fresh relay on 127.0.0.1, uses disposable identities, then exits. The first build downloads dependencies. No cloud account, API key or real lesson is needed.
+**Lesson flow.** The sample asks **What is 6 × 7?** The default answer is 42. Pass a one-to-three-digit answer to change it. The disconnect option closes both sockets after grading and before sending the receipt. The simulated phone reconnects with a fresh channel and repeats the same attempt. Look for **Desktop grading runs: 1**. Combine both options to retry an incorrect answer.
+
+The two checks run separately. The lesson demo still uses disposable tickets. Each command starts a fresh relay on 127.0.0.1, uses disposable identities, then exits. The first build downloads dependencies. No cloud account, API key or real lesson is needed.
 
 Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the disconnect demo. No external secrets are required. Read [the secrets policy](SECRETS.md) before contributing. See [AGENTS.md](AGENTS.md) for contribution conventions and [PROTOCOL.md](PROTOCOL.md) for the wire format.
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The hosted Worker, signed admission, native clients, durable desktop receipts and device revocation are still under development. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The signed desktop check runs locally. Hosted admission, phone pairing, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
