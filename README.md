@@ -4,6 +4,8 @@ MenteRelay connects OpenMente Mobile to the learner’s desktop so they can take
 
 **In development.** You can [run a lesson locally](#try-it) today. The first release will support invited desktops.
 
+[Delivery roadmap and next ticket](PLAN.md) · [Wire protocol](PROTOCOL.md) · [Contributing](AGENTS.md)
+
 ## Planned architecture
 
 ![The phone and desktop open outbound WebSockets to MenteRelay. The phone renders figures locally. The desktop authorizes the learner, runs grading, contacts the chosen AI provider and saves progress.](docs/architecture.svg)

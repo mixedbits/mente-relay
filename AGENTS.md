@@ -11,6 +11,8 @@ Read [SECRETS.md](SECRETS.md), [README.md](README.md) and [the lab protocol](PRO
 
 ## Change workflow
 
+Start with [PLAN.md](PLAN.md). Use the ticket ID in your branch and PR, update the roadmap with verification evidence in the same change, and leave a handoff if interrupted.
+
 1. Check Git status and worktrees. Start a focused branch from updated main. Use an isolated worktree if another session has changes. Never discard unrelated edits.
 2. Keep changes small. Use Rust 2024, strict TypeScript and Node 24. Keep both lockfiles current. Explain new runtime dependencies. Format Rust with rustfmt. For architecture changes update docs/architecture.figurescript and regenerate docs/architecture.svg with FigureFactory.
 3. Document wire changes in PROTOCOL.md with message direction, version, limits, failure behavior and compatibility. Include positive and negative tests. Exercise disconnects, stale state and duplicate operations when changing recovery. Preserve empty handshake payloads.
