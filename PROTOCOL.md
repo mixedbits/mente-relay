@@ -40,3 +40,63 @@ This is the first invite-only connection step. It is separate from the lab ticke
 The body is bytes 0 through 97. The issuer signs ASCII `menterelay/v1/service-pass`, one zero byte and the body. The desktop signs ASCII `menterelay/v1/desktop-proof`, one zero byte, the body and the challenge. No extra length prefixes. Trust relay time for validity. Require issued ≤ now < expires and a lifetime of at most 90 days. Reject unknown versions. A reconnect always needs a fresh proof.
 
 This step does not authorize a learner or implement phone admission. The hosted adapter still needs connection budgets, active-session withdrawal, key rotation and a reviewed deployment configuration.
+
+## Phone admission v1
+
+**Contract only (MR04).** No phone listener is enabled. MR05 implements invitation issuance and checks. MR06 adds learner approval. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
+
+### Envelope
+
+Use the same upgrade constraints as [desktop admission](#desktop-admission-v1), except that the bearer value contains exactly 744 lowercase hex characters. Decode once into a 372-byte envelope, with no padding or trailing data.
+
+| Absolute offset | Bytes | Value |
+| ---: | ---: | --- |
+| 0 | 162 | Complete issuer-signed desktop service pass |
+| 162 | 1 | Version 1 |
+| 163 | 1 | Role 2 for an invitation or 3 for a returning phone |
+| 164 | 16 | Parent service pass ID |
+| 180 | 16 | Random invitation or grant ID, fresh on every issue |
+| 196 | 32 | Room, SHA-256 of the parent desktop signing public key |
+| 228 | 32 | Relay audience digest, as in the parent |
+| 260 | 32 | Invitation binds the desktop channel public key by SHA-256. Returning grant contains the raw phone Ed25519 public key |
+| 292 | 8 | Issued at, unsigned big-endian Unix seconds |
+| 300 | 8 | Exclusive expiry, same encoding |
+| 308 | 64 | Desktop Ed25519 signature |
+
+The child body is bytes 162–307. The desktop signs the role label, one zero byte and the child body. Labels are ASCII `menterelay/v1/invitation` and `menterelay/v1/phone-pass` respectively. Never reuse a pass ID for a different parent. A child must be entirely within its parent's validity interval. Cap invitations at 300 seconds and phone grants at 30 days. The verifier uses its own time. The desktop uses the admitted room's time as an issuance hint and independently enforces a monotonic five-minute invitation deadline. Restart cancels unfinished invitations.
+
+### Who checks what
+
+1. **Edge, before room lookup.** Require the exact encoding, version and role. Validate the parent with the configured issuer, audience, time and withdrawal list. Derive the room from the verified parent. Check the child's signature, parent ID, room, audience, lifetime and applicable admission limits. Refuse any mismatch with the same generic denial. Never accept a caller-supplied room route.
+2. **Room, before forwarding.** Require the same active, proven desktop identity with a valid service pass. Recheck expiry and withdrawal on admission. Allow only an open invitation ID or an allowed phone signing key. Store only transient routing state. The room cannot approve pairing or select a learner.
+3. **Desktop, before data.** Verify the paired channel identity and its binding to the signing key and learner in the local record. Require the current learner and fresh authenticated post-handshake confirmation. No lesson data or side effects during handshakes. Authorize every operation separately.
+
+### First pairing
+
+- The desktop registers one open invitation with the room. The in-app QR contains the signed envelope, 32-byte desktop channel public key and a fresh 32-byte pairing secret. Only the envelope goes to the relay. Verify the channel key digest against the invitation before using it. Do not log the QR, use a URL or upload it to an image service.
+- The room claims the invitation once before forwarding. The desktop independently allows a single handshake. Concurrent competing claims cancel the invitation. Expiry, cancellation, a failed handshake, a learner switch or a restart requires a new invitation. No previous connection is displaced.
+- Use the shared Rust pairing channel with empty handshake payloads. Bind the room, role, origin, version and invitation ID to the session. Confirm both phone keys inside the protected session. The desktop shell requires local confirmation for the displayed learner. The exact confirmation UI and transcript binding require review in MR06 before enabling pairing.
+- Save both phone keys and learner together before issuing a returning grant over the protected channel. Publish only the allowed signing key to the room. A missing grant requires a new pairing. Make incomplete records removable.
+
+### Return and handoff
+
+For role 3 only, the room sends a fresh 32-byte challenge. Within ten seconds the phone replies with a 64-byte Ed25519 signature over ASCII `menterelay/v1/phone-proof`, a zero byte, the child body and the challenge. Consume the challenge on the first response. The phone checks the grant against its own key, saved desktop and configured origin before signing. Validate proof with the allowed signing key. Reject failed, late or duplicate replies.
+
+After proof, the room offers a pending channel to the desktop for up to 15 seconds. Run the resume handshake with empty payloads. Wait for the first authenticated transport message and verify device binding before accepting. The existing phone remains active on failure. The same verified phone can replace its own session. A different phone requires explicit takeover and desktop approval. Ignore stale channel messages and late closes.
+
+### Rotation and recovery
+
+- **Routine renewal.** Start replacing a 90-day service pass at least 30 days before expiry. Keep both parents valid for the same desktop key until the older one expires. A room accepts a valid child under either verified parent for that key. Refresh the grant after seven days or immediately on parent change, whichever comes first. Deliver it through the authenticated channel and persist it before discarding the old grant. If the old pass expires before contact, pair again. No grace after expiry.
+- **Removal and withdrawal.** Revoke a phone at the desktop first and terminate its channel. Remove its signing key from the room. A withdrawn parent immediately invalidates its descendants, even during overlap. For a compromised desktop retire the room and all its parent passes. A new desktop key means a new room and fresh pairing. Hosted enforcement and timing are MR13 acceptance checks.
+
+| Condition | Phone behavior |
+| --- | --- |
+| Desktop offline, transport lost or temporary refusal | Show Reconnecting or Computer unavailable with a bounded retry. Keep credentials. |
+| Competing active phone | Show In use on another phone. Offer takeover. A displaced phone waits for user action. |
+| Invitation failed or expired | Offer Scan a new code. Never reuse the old invitation. |
+| Expired or removed pairing | Offer Pair again. An unauthenticated relay message cannot delete device keys. |
+| Learner switched | Hide lesson content, clear drafts and pause until the original learner returns. |
+
+### Review record
+
+MR04 contract walkthrough, before implementation. Traced parent expiry during renewal, simultaneous scans, a replacement that never confirms, and a refusal after a learner switch. The contract now bounds child lifetime, consumes competing invitations, preserves the live connection until approval and keeps local keys on relay refusal. A reconnect after all valid passes expire deliberately requires pairing again. This is a design self-review. Separate implementation review and platform testing remain required before pilot access.
