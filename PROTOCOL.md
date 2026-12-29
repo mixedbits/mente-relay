@@ -1,6 +1,6 @@
 # Local lab protocol
 
-This experimental format is scoped to one run. Production peers must reject the lab protocol.
+This test format is scoped to one local run. Production peers must reject the lab protocol.
 
 1. The launcher generates two pairs of independent 32-byte random tickets. It passes their lowercase hex values and an ephemeral port to the simulator through stdin. One pair is reserved for reconnect. The endpoint process generates both device identities, a random room, an invitation and a shared secret locally. This simulates an out-of-band exchange.
 2. Each client opens a WebSocket on the loopback root path with subprotocol `menterelay.lab.v1` and an Authorization bearer ticket. The adapter rejects unknown or used tickets, browser origins, other paths and wrong subprotocols. Each ticket selects one side of one pair. No pairing secret is sent to the relay.

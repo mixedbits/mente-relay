@@ -1,4 +1,4 @@
-//! Prototype endpoint boundary. Only lab identities, no platform storage.
+//! Endpoint channel shared by the simulated devices. Identity storage belongs to the host.
 use snow::{Builder, HandshakeState, TransportState};
 use zeroize::Zeroizing;
 

@@ -1,0 +1,24 @@
+architecture "MenteRelay  •  Planned architecture"
+group mobile "OpenMente Mobile"
+group cloud "MenteRelay  /  Cloudflare"
+group local "OpenMente Desktop"
+node phone "iOS and Android" kind=mobile group=mobile note="Read, ask, answer"
+node render "FigureFactory" kind=client group=mobile note="Offline figure view"
+node channel "Rust channel" kind=auth group=mobile note="Device identity"
+node edge "Admission Worker" kind=gateway group=cloud note="Check passes and limits"
+node room "Durable Object" kind=service group=cloud note="One room per desktop"
+node shell "Rust shell" kind=auth group=local note="Approve paired devices"
+node api "Mobile API" kind=api group=local note="Check learner access"
+node session "Lesson engine" kind=worker group=local note="Tutor and grading"
+node db "Study database" kind=database group=local note="Progress and receipts"
+node ai "AI provider" kind=model note="Chosen by the learner"
+edge phone render FigureScript
+edge phone channel
+edge channel edge WSS
+edge shell edge WSS
+edge edge room
+edge shell api Local
+edge api session
+edge session db
+edge session ai HTTPS
+caption "Both devices connect out. Only the endpoints decrypt lesson traffic."
