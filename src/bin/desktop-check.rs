@@ -1,6 +1,6 @@
 //! Local desktop client. The parent receives only the disposable public key.
 use ed25519_dalek::{Signer, SigningKey};
-use sha2::{Digest, Sha256};
+use menterelay_lab::admission::DesktopPass;
 use std::{
     io::{Read, Write},
     net::TcpStream,
@@ -24,20 +24,8 @@ fn run() -> menterelay_lab::Result<()> {
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
     let token = lines.next().ok_or("Missing pass")?;
-    if token.len() != 324 || !token.is_ascii() {
-        return Err("Bad pass".into());
-    }
-    let body = (0..196)
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&token[i..i + 2], 16))
-        .collect::<Result<Vec<_>, _>>()?;
     let origin = format!("ws://127.0.0.1:{port}");
-    if body[..2] != [1, 1]
-        || body[18..50] != public
-        || body[66..] != Sha256::digest(origin.as_bytes())[..]
-    {
-        return Err("Wrong pass".into());
-    }
+    let pass = DesktopPass::parse(token, &public, &origin)?;
     let stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(4)))?;
     stream.set_write_timeout(Some(Duration::from_secs(4)))?;
@@ -50,12 +38,7 @@ fn run() -> menterelay_lab::Result<()> {
     let Message::Binary(challenge) = ws.read()? else {
         return Err("Expected challenge".into());
     };
-    if challenge.len() != 32 {
-        return Err("Invalid challenge".into());
-    }
-    let mut signed = b"menterelay/v1/desktop-proof\0".to_vec();
-    signed.extend(body);
-    signed.extend(challenge);
+    let signed = pass.proof_input(&challenge)?;
     ws.send(Message::Binary(
         key.sign(&signed).to_bytes().to_vec().into(),
     ))?;
