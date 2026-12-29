@@ -33,6 +33,7 @@ npm ci
 npm run admission
 npm run pair
 npm run return
+npm run handoff
 npm run demo
 npm run demo -- --answer=40
 npm run demo -- --drop-receipt
@@ -41,6 +42,8 @@ npm run demo -- --drop-receipt
 **Pair a simulated phone.** Run `npm run pair` and type `approve` within 30 seconds for Demo learner. Any other answer declines. The phone verifies a signed grant delivered over the encrypted channel. Both devices run in one Rust process with separate loopback sockets. The simulated scan stays in memory. Closing the command discards the pairing.
 
 **Reconnect without another scan.** Run `npm run return` and type `approve` once. The simulated phone pairs, closes the pairing socket and reconnects with its saved grant. Look for “Phone reconnected. Desktop confirmed the encrypted session.” The pairing lasts only for this run.
+
+**Switch phones.** Run `npm run handoff`. Type `approve` for the first phone. It reconnects using its saved credentials. Type `approve` to pair the second phone. At the next two prompts type `takeover` on behalf of the second phone, then `approve` on behalf of the desktop. Each of those last two prompts allows six seconds. Decline either one to keep the first phone connected and check that it can reuse its credentials.
 
 **Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. The desktop registers a short-lived signed invitation. A second loopback socket simulates a scan. The desktop cancels it and the client checks that replay is denied. No real device or cloud account is needed.
 
@@ -52,4 +55,4 @@ Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the discon
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. Signed admission, pairing and return run separately from the lesson demo. Session takeover, hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. Signed admission, pairing and return run separately from the lesson demo. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

@@ -150,6 +150,10 @@ test(
 
 async function returning(issuer: CryptoKey, origin: string, now: number) {
   const desktop = await fixture(issuer, origin, now);
+  return phoneFor(desktop);
+}
+
+async function phoneFor(desktop: Awaited<ReturnType<typeof fixture>>) {
   const phone = await newIdentity();
   const raw = Buffer.from(await crypto.subtle.exportKey("raw", phone.publicKey));
   const grant = await desktop.invitation((body) => {
@@ -256,17 +260,87 @@ test(
     await exchange(phone, ws, packet(10, 64));
     assert.equal((await exchange(ws, phone, packet(11, 32)))[0], 11);
     assert.equal((await exchange(ws, ws, wrong))[0], 0);
-    for (const replay of [true, false]) {
-      const contender = connect(grant.auth);
-      const [fresh] = await once(contender, "message");
-      const closed = once(contender, "close");
-      contender.send(replay ? proof : await sign(fresh));
-      await closed;
+    const replay = connect(grant.auth);
+    await once(replay, "message");
+    const failed = once(replay, "close");
+    replay.send(proof);
+    await failed;
+
+    async function alive(socket: WebSocket) {
+      const pong = once(socket, "pong");
+      socket.ping();
+      await pong;
     }
-    const pong = once(phone, "pong");
-    phone.ping();
-    await pong;
-    const disconnected = once(phone, "close");
+
+    async function attempt(auth: string, signer: typeof sign, op: number) {
+      const client = connect(auth);
+      const [fresh] = await once(client, "message");
+      const notice = once(ws, "message");
+      const offer = await exchange(client, client, await signer(fresh));
+      assert.equal(offer[0], op);
+      assert.equal((await notice)[0][0], op);
+      const frame = (code: number, n: number) =>
+        Buffer.concat([Buffer.from([code]), offer.subarray(1), Buffer.alloc(n)]);
+      return {
+        client,
+        frame,
+        async confirm(bytes: number) {
+          await exchange(client, ws, frame(10, 32));
+          await exchange(ws, client, frame(10, 32));
+          await exchange(client, ws, frame(10, bytes));
+        },
+      };
+    }
+    const interrupted = await attempt(grant.auth, sign, 9);
+    const lost = once(ws, "message");
+    interrupted.client.terminate();
+    assert.equal((await lost)[0][0], 12);
+    await alive(phone);
+
+    const retry = await attempt(grant.auth, sign, 9);
+    ws.send(interrupted.frame(12, 0));
+    await retry.confirm(64);
+    const oldClosed = once(phone, "close");
+    await exchange(ws, retry.client, retry.frame(11, 32));
+    assert.equal((await oldClosed)[0], 4004);
+    await alive(retry.client);
+
+    const second = await phoneFor(desktop);
+    const add = Buffer.concat([Buffer.from([15]), second.raw]);
+    assert.equal((await exchange(ws, ws, add))[0], 15);
+    assert.equal((await exchange(ws, ws, Buffer.concat([Buffer.from([15]), wrong.subarray(1)])))[0], 0);
+    const takeover = () => attempt(second.grant.auth, second.sign, 13);
+    for (const reason of ["timeout", "missing intent", "normal approval", "refusal"]) {
+      const pending = await takeover();
+      const closed = once(pending.client, "close");
+      if (reason === "normal approval" || reason === "refusal") await pending.confirm(65);
+      else if (reason === "missing intent") {
+        await exchange(pending.client, ws, pending.frame(10, 32));
+        await exchange(ws, pending.client, pending.frame(10, 32));
+      }
+      const cancel = once(ws, "message");
+      if (reason === "timeout") {
+        t.mock.timers.tick(15000);
+        pending.client.send(pending.frame(10, 32));
+      } else if (reason === "missing intent") pending.client.send(pending.frame(10, 64));
+      else ws.send(reason === "normal approval" ? pending.frame(11, 32) : pending.frame(12, 0));
+      assert.equal((await cancel)[0][0], 12);
+      await closed;
+      await alive(retry.client);
+    }
+    const approved = await takeover();
+    const late = connect(grant.auth);
+    await once(late, "message");
+    const lateClose = once(late, "close");
+    await approved.confirm(65);
+    await alive(retry.client);
+    const replaced = once(retry.client, "close");
+    assert.equal((await exchange(ws, approved.client, approved.frame(14, 32)))[0], 14);
+    assert.equal((await replaced)[0], 4004);
+    await lateClose;
+    ws.send(retry.frame(12, 0));
+    await alive(approved.client);
+    const disconnected = once(approved.client, "close");
     await exchange(ws, ws, Buffer.from([8]));
     await disconnected;
     await denied();

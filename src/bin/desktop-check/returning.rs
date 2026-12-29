@@ -1,16 +1,21 @@
 //! Return over a new socket after the pairing connection is gone.
-use super::{Socket, relay_packet};
+use super::{Socket, decision, relay_packet};
 use ed25519_dalek::{Signer, SigningKey};
 use menterelay_lab::{Device, Mode, Result, Role, pairing::Record};
 use tungstenite::Message;
 
 pub struct SavedPhone<'a> {
-    pub device: &'a Device,
-    pub signing: &'a SigningKey,
-    pub grant: &'a [u8; 372],
+    pub device: Device,
+    pub signing: SigningKey,
+    pub grant: zeroize::Zeroizing<[u8; 372]>,
     pub desktop: [u8; 32],
     pub origin: &'a str,
     pub room: [u8; 32],
+}
+
+pub struct Session {
+    pub learner: u64,
+    pub active: Option<[u8; 32]>,
 }
 
 impl SavedPhone<'_> {
@@ -20,8 +25,11 @@ impl SavedPhone<'_> {
         ws: &mut Socket,
         desktop: &Device,
         record: &Record,
-        current: u64,
-    ) -> Result<()> {
+        session: &mut Session,
+        input: &mut impl std::io::BufRead,
+    ) -> Result<bool> {
+        let current = session.learner;
+        let takeover = session.active.is_some_and(|key| key != record.signing);
         let Message::Binary(nonce) = phone.read()? else {
             return Err("Missing challenge".into());
         };
@@ -44,7 +52,7 @@ impl SavedPhone<'_> {
             return Err("Missing notice".into());
         };
         if offer.len() != 17
-            || offer[0] != 9
+            || offer[0] != (if takeover { 13 } else { 9 })
             || notice.len() != 49
             || notice[..17] != offer[..]
             || notice[17..] != record.signing
@@ -53,6 +61,17 @@ impl SavedPhone<'_> {
             return Err("Unapproved phone".into());
         }
         let id: [u8; 16] = offer[1..].try_into()?;
+        let cancel = |ws: &mut Socket| -> Result<bool> {
+            let frame = [&[12u8][..], &id].concat();
+            ws.send(Message::Binary(frame.clone().into()))?;
+            if ws.read()? != Message::Binary(frame.into()) {
+                return Err("Cancellation failed".into());
+            }
+            Ok(false)
+        };
+        if takeover && !decision(input, "request", "takeover")? {
+            return cancel(ws);
+        }
         let mut a = self.device.start(
             Role::Phone {
                 desktop: self.desktop,
@@ -66,14 +85,22 @@ impl SavedPhone<'_> {
         a.receive(&relay_packet(ws, phone, 10, &id, &b.send()?)?)?;
         let mut handset = a.finish(&self.desktop)?;
         let mut computer = b.finish(&record.channel)?;
-        let confirm =
-            handset.seal(&[id.as_slice(), self.signing.verifying_key().as_bytes()].concat())?;
+        let mut identity = [id.as_slice(), self.signing.verifying_key().as_bytes()].concat();
+        if takeover {
+            identity.push(1);
+        }
+        let confirm = handset.seal(&identity)?;
         let opened = computer.open(&relay_packet(phone, ws, 10, &id, &confirm)?)?;
-        record.check_return(current, &id, &opened)?;
+        record.check_handoff(session.learner, &id, &opened, session.active)?;
+        if takeover && !decision(input, "switch", "approve")? {
+            return cancel(ws);
+        }
+        let accept = if takeover { 14 } else { 11 };
         let ack = computer.seal(&id)?;
-        if handset.open(&relay_packet(ws, phone, 11, &id, &ack)?)? != id {
+        if handset.open(&relay_packet(ws, phone, accept, &id, &ack)?)? != id {
             return Err("Return refused".into());
         }
-        Ok(())
+        session.active = Some(record.signing);
+        Ok(true)
     }
 }

@@ -75,7 +75,7 @@ export async function listenLocal(issuer: CryptoKey) {
           if (!binary || !Buffer.isBuffer(data)) return client.terminate();
           const room = invitations.get(client);
           if (room && active.get(pending.room) === client && client.readyState === WebSocket.OPEN) {
-            if ([8, 10, 11].includes(data[0])) return returns.get(client)?.control(data);
+            if ([8, 10, 11, 12, 14, 15].includes(data[0])) return returns.get(client)?.control(data);
             return room.control(data);
           }
           if (received) return client.terminate();

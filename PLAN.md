@@ -2,7 +2,7 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR08](#mr08) — reconnect and handle approved takeover. The signed pairing flow and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
+**Next ticket** · [MR09](#mr09) — run a lesson through signed admission. The signed pairing flow and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
@@ -20,24 +20,21 @@
 | MR02 · Signed desktop admission | [PR #2](https://github.com/mixedbits/mente-relay/pull/2) · `npm run admission` prints `Desktop admitted` | Loopback issuer and verifier. No phone or lesson on this socket yet |
 | MR03 · Shared desktop admission examples | [Implementation](https://github.com/mixedbits/mente-relay/commit/be0e89c768578fbc2629a3e556450391deaef5fe) · `npm test` checks the [same bytes](fixtures/desktop-v1.txt) in Rust and TypeScript | Covers the desktop pass and proof only |
 | MR04 · Phone admission contract | [Implementation](https://github.com/mixedbits/mente-relay/commit/7202a734d43127af06f1798f7310a3a086878eeb) · `npm test` checks [shared cases](fixtures/phone-cases.txt) in both languages | [Contract and review](PROTOCOL.md#phone-admission-v1) only. No live phone admission |
-| MR05 · Signed one-use invitations | [Implementation](https://github.com/mixedbits/mente-relay/commit/a5e068c317854e47c2f4648463a5746627911749) · `npm run admission` claims, cancels and rejects replay. `npm test` covers competing scans and expiry | Loopback pending scans only. Test preservation of a live phone in MR08 when sessions exist |
+| MR05 · Signed one-use invitations | [Implementation](https://github.com/mixedbits/mente-relay/commit/a5e068c317854e47c2f4648463a5746627911749) · `npm run admission` claims, cancels and rejects replay. `npm test` covers competing scans and expiry | Loopback pending scans only. Live phone preservation covered in MR08 |
 | MR06 · Local pairing and approval | [Implementation](https://github.com/mixedbits/mente-relay/commit/6020109ad56af3ce28009fa35d3523ea337bf478) · `npm run pair` prompts for approval. `npm test` covers approval, refusal, timeout and learner mismatch | Simulated scan, one synthetic learner, in-memory record. No native UI or persistent grant |
 | MR07 · Returning phone admission | [Implementation](https://github.com/mixedbits/mente-relay/commit/7a5a0780300073555718505beef06061c8c61c5f) · `npm run return` pairs once and reconnects. `npm test` checks replay, timeouts, removal and competing attempts | In-memory grant and one phone. A live session refuses contenders. Lesson delivery remains separate |
+| MR08 · Reconnect and handoff | [Implementation](https://github.com/mixedbits/mente-relay/commit/b42475caadf64efb5017003ac9a4b9126d2ec108) · `npm run handoff` exercises two phones. `npm test` checks interruption, refusal, timeout, late events and replacement | Two simulated phones and one learner. Keys stay in memory for the run |
 
 ## A. One authenticated local lesson
 
-### MR08
+### MR09
 
-**Ready · Handle reconnect and takeover.** Requires MR07. Start with [local return](PROTOCOL.md#local-return-mr07) and the [room adapter](return-local.ts).
+**Ready · Join admission to the lesson path.** Requires MR01 and MR08. Start from the authenticated return flow and the synthetic exercise in `src/main.rs`.
 
-- [ ] Let the same verified phone replace its own interrupted connection after encrypted desktop confirmation.
-- [ ] Require explicit takeover and desktop approval before replacing a different phone. Keep the original session on refusal, timeout or failed confirmation.
-- [ ] Ignore late messages and closes from replaced sockets. Preserve phone keys on relay refusal.
-- [ ] Test competing clients, interrupted replacement and successful handoff on loopback. Keep lesson delivery separate until MR09.
-
-| ID | Depends on | Work and acceptance check |
-| --- | --- | --- |
-| MR09 | MR01, MR08 | **Join admission to the lesson path.** Add a single `npm run lesson` command. Pair, answer, drop the receipt, reconnect and obtain the original grade. Assert one grading run, zero lab tickets and no plaintext lesson data in relay logs. Keep the original demo as a regression check. |
+- [ ] Add one `npm run lesson` command. Pair, confirm the encrypted channel and deliver the synthetic exercise through the authenticated room.
+- [ ] Accept a single answer and disconnect after grading before sending its receipt. Reconnect with the saved phone identity and retry the same attempt.
+- [ ] Assert the original grade, one grading run, zero lab tickets and no plaintext lesson data in relay logs. Refuse a changed answer for the same attempt.
+- [ ] Keep the existing demo and disconnect check as regressions. Use loopback and disposable synthetic data only.
 
 ## B. Relay ready for a hosted test
 

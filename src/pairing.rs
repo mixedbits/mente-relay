@@ -76,6 +76,22 @@ impl Pending {
 }
 
 impl Record {
+    pub fn check_handoff(
+        &self,
+        current: u64,
+        id: &[u8; 16],
+        opened: &[u8],
+        active: Option<[u8; 32]>,
+    ) -> Result<()> {
+        let identity = if active.is_some_and(|key| key != self.signing) {
+            opened
+                .strip_suffix(&[1])
+                .ok_or("Missing takeover request")?
+        } else {
+            opened
+        };
+        self.check_return(current, id, identity)
+    }
     pub fn check_return(&self, current: u64, id: &[u8; 16], opened: &[u8]) -> Result<()> {
         if current != self.learner
             || opened.len() != 48
@@ -107,6 +123,18 @@ mod tests {
         assert!(record.check_return(2, &id, &opened).is_err());
         assert!(record.check_return(1, &[4; 16], &opened).is_err());
         assert!(record.check_return(1, &id, &opened[..47]).is_err());
+        let different = Some([5; 32]);
+        assert!(record.check_handoff(1, &id, &opened, different).is_err());
+        assert!(
+            record
+                .check_handoff(1, &id, &opened, Some(record.signing))
+                .is_ok()
+        );
+        opened.push(1);
+        assert!(record.check_handoff(1, &id, &opened, different).is_ok());
+        assert!(record.check_handoff(2, &id, &opened, different).is_err());
+        assert!(record.check_handoff(1, &id, &opened, None).is_err());
+        opened.pop();
         opened[16] ^= 1;
         assert!(record.check_return(1, &id, &opened).is_err());
     }
