@@ -16,13 +16,15 @@ type Session = {
 // One proven desktop owns the registration. No learner or channel private state here.
 export class Returns {
   private desktop: WebSocket;
+  private stats: { packets: number };
   private passId: string;
   private allowed = new Set<string>();
   private candidates = new Set<WebSocket>();
   private pending?: Session;
   private active?: Session;
 
-  constructor(desktop: WebSocket, passId: string) {
+  constructor(desktop: WebSocket, passId: string, stats: { packets: number }) {
+    this.stats = stats;
     this.desktop = desktop;
     this.passId = passId;
     desktop.once("close", () => this.clear());
@@ -72,6 +74,7 @@ export class Returns {
       let received = false;
       phone.on("message", async (data, binary) => {
         if (!binary || !Buffer.isBuffer(data)) return phone.terminate();
+        if (this.active?.phone === phone) return this.transport(phone, data);
         if (this.pending?.phone === phone) return this.forward(phone, data);
         if (received) return phone.terminate();
         received = true;
@@ -107,6 +110,7 @@ export class Returns {
 
   control(frame: Buffer) {
     const op = frame[0];
+    if (op === 16) return this.transport(this.desktop, frame);
     if (op === 12) {
       if (this.pending && this.pending.id.equals(frame.subarray(1))) this.end(this.pending);
       return;
@@ -121,6 +125,24 @@ export class Returns {
       this.allowed.add(key);
     }
     this.desktop.send(Uint8Array.of(op));
+  }
+
+  // The endpoints own the ciphertext. Bind routing to both the live socket and channel ID.
+  private transport(sender: WebSocket, frame: Buffer) {
+    const active = this.active;
+    if (!active || (sender !== this.desktop && sender !== active.phone)) return;
+    if (!active.id.equals(frame.subarray(1, 17))) return;
+    if (
+      frame[0] !== 16 ||
+      frame.length < 34 ||
+      frame.length > 405 ||
+      !this.eligible(active.grant) ||
+      active.phone.readyState !== WebSocket.OPEN
+    )
+      return this.end(active);
+    const target = sender === this.desktop ? active.phone : this.desktop;
+    target.send(frame);
+    this.stats.packets++;
   }
 
   private forward(sender: WebSocket, frame: Buffer) {
