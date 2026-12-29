@@ -10,7 +10,7 @@ This test format is scoped to one local run. Production peers must reject the la
 
 ## Before any external pilot
 
-Specify and test signed admission, invitation consumption, device confirmation, channel binding, credential renewal, withdrawal, connection budgets and shutdown. Exercise mobile secure storage, desktop learner isolation and durable submission recovery. Review the protocol and implementation separately. Never expose the lab ticket endpoint as a production service.
+Review signed desktop admission and implement phone admission, invitation consumption, device confirmation, channel binding, credential renewal, withdrawal, connection budgets and shutdown. Exercise mobile secure storage, desktop learner isolation and durable submission recovery. Review the protocol and implementation separately. Never expose the lab ticket endpoint as a production service.
 
 ## Desktop admission v1
 
@@ -20,7 +20,7 @@ This is the first invite-only connection step. It is separate from the lab ticke
 2. **Edge check.** Verify the pass against a pinned Ed25519 issuer public key before looking up a room. Check audience, lifetime and withdrawal. Reject all failures uniformly. Compute the room as SHA-256 of the 32-byte desktop signing public key. An allowed pass alone does not establish ownership.
 3. **Room to desktop.** Send a fresh random 32-byte challenge as a binary message. It belongs to this connection only. The desktop checks the pass body against its configured origin and own public key before signing.
 4. **Desktop to room.** The first response must be one binary Ed25519 signature (64 bytes). Consume the challenge on the first attempt. Verify within 10 seconds, then recheck the deadline, socket, pass expiry and withdrawal before replacing any connection. A late close from the replaced socket cannot evict its successor.
-5. **Local verification only.** The loopback adapter sends byte 1 after acceptance and closes the smoke-test client. No lessons or phone traffic are enabled on this route.
+5. **Local verification only.** The loopback adapter sends byte 1 after acceptance and the Rust smoke-test client closes. A replacement closes the previous connection with code 4001. The local adapter closes expired passes with 4002 and withdrawn passes with 4003. Withdrawal lasts until the local verifier exits. No lessons or phone traffic are enabled on this route.
 
 | Offset | Bytes | Pass field |
 | ---: | ---: | --- |

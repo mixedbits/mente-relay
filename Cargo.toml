@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
 getrandom = { version = "0.3", features = ["std"] }
+sha2 = "0.10"
 snow = "0.10"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 zeroize = "1.9.2"
