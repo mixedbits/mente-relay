@@ -2,14 +2,14 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR06](#mr06) — pair and approve the simulated phone. The signed desktop check and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
+**Next ticket** · [MR07](#mr07) — admit a returning phone. The signed pairing flow and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
 ## Resume here
 
 1. Read the next ticket, check [open PRs](https://github.com/mixedbits/mente-relay/pulls) for its ID and verify its dependencies. Start from current main. Use the ticket ID in the branch and PR title.
-2. Use Node 24 and stable Rust. Run `npm ci` and `npm test`. The two quick checks below are safe on loopback with synthetic data.
+2. Use Node 24 and stable Rust. Run `npm ci` and `npm test`. The quick checks below are safe on loopback with synthetic data.
 3. Work one ticket at a time. Run its acceptance check and the repository checks. For work in another client, link its integration evidence here without copying private records.
 4. Update this file in the same PR. Mark a row **Done** only with a passing check and a commit or PR link. Move the next-ticket pointer. Keep IDs stable. Label anything waiting on a decision **Blocked** and state what would unblock it.
 5. If interrupted, leave a handoff in the PR with the ticket, branch and commit, last passing command, failing case, and exact next step. Keep secrets and real learner data out of handoffs.
@@ -21,21 +21,21 @@
 | MR03 · Shared desktop admission examples | [Implementation](https://github.com/mixedbits/mente-relay/commit/be0e89c768578fbc2629a3e556450391deaef5fe) · `npm test` checks the [same bytes](fixtures/desktop-v1.txt) in Rust and TypeScript | Covers the desktop pass and proof only |
 | MR04 · Phone admission contract | [Implementation](https://github.com/mixedbits/mente-relay/commit/7202a734d43127af06f1798f7310a3a086878eeb) · `npm test` checks [shared cases](fixtures/phone-cases.txt) in both languages | [Contract and review](PROTOCOL.md#phone-admission-v1) only. No live phone admission |
 | MR05 · Signed one-use invitations | [Implementation](https://github.com/mixedbits/mente-relay/commit/a5e068c317854e47c2f4648463a5746627911749) · `npm run admission` claims, cancels and rejects replay. `npm test` covers competing scans and expiry | Loopback pending scans only. Test preservation of a live phone in MR08 when sessions exist |
+| MR06 · Local pairing and approval | [Implementation](https://github.com/mixedbits/mente-relay/commit/6020109ad56af3ce28009fa35d3523ea337bf478) · `npm run pair` prompts for approval. `npm test` covers approval, refusal, timeout and learner mismatch | Simulated scan, one synthetic learner, in-memory record. No native UI or persistent grant |
 
 ## A. One authenticated local lesson
 
-### MR06
+### MR07
 
-**Ready · Pair and approve.** Requires MR05. Start with [local controls](PROTOCOL.md#local-invitation-controls-mr05) and the Rust endpoint in `src/lib.rs`.
+**Ready · Admit a returning phone.** Requires MR06. Start with [return and handoff](PROTOCOL.md#return-and-handoff). Keep the simulated devices alive after pairing.
 
-- [ ] Review transcript binding and local confirmation. Verify the QR channel digest on the phone. Keep the pairing secret on the endpoints.
-- [ ] Route bounded opaque handshake frames for the pending scan. Signal cancellation to the desktop and ignore stale frames.
-- [ ] Require explicit desktop approval for the current learner. Save both phone keys together before issuing a grant.
-- [ ] Test failed confirmation, timeout, competing scans and learner switch. None may leave a usable grant or displace an existing connection.
+- [ ] Have the proven desktop publish the allowed signing key to its room. Verify the returning grant before room lookup.
+- [ ] Require a fresh single-use proof within ten seconds. Reject removed, expired, mismatched and replayed credentials.
+- [ ] Resume the encrypted channel. Require desktop confirmation of the paired keys and current learner before allowing any lesson data.
+- [ ] Test the successful return, failed proof and timeout. Preserve existing connections and local keys on failure. Leave takeover to MR08.
 
 | ID | Depends on | Work and acceptance check |
 | --- | --- | --- |
-| MR07 | MR06 | **Admit a returning phone.** Verify its grant and fresh proof. Desktop must confirm the encrypted peer before forwarding lesson data. Reject removed, expired and mismatched credentials without evicting the current phone. |
 | MR08 | MR07 | **Handle reconnect and takeover.** Reconnect the same phone, replace a different phone only after explicit approval, and ignore late frames from old sockets. A relay rejection must never erase device keys. Test two competing clients. |
 | MR09 | MR01, MR08 | **Join admission to the lesson path.** Add a single `npm run lesson` command. Pair, answer, drop the receipt, reconnect and obtain the original grade. Assert one grading run, zero lab tickets and no plaintext lesson data in relay logs. Keep the original demo as a regression check. |
 
