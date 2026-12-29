@@ -2,13 +2,15 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
-import { admitDesktop, deadlineMs, protocol, type Policy } from "./admission.ts";
+import { Invitations } from "./invitation-local.ts";
+import { verifyInvitation, admitDesktop, deadlineMs, protocol, type Policy } from "./admission.ts";
 
 export async function listenLocal(issuer: CryptoKey) {
   const server = createServer((_, res) => res.writeHead(404).end());
   const ws = new WebSocketServer({ noServer: true, maxPayload: 64, perMessageDeflate: false });
   const withdrawn = new Set<string>();
   const passes = new Map<WebSocket, string>();
+  const invitations = new WeakMap<WebSocket, Invitations>();
   const active = new Map<string, WebSocket>();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -29,7 +31,16 @@ export async function listenLocal(issuer: CryptoKey) {
     )
       return deny();
     try {
-      const pending = await admitDesktop(policy, req.headers.authorization ?? "");
+      const auth = req.headers.authorization ?? "";
+      if (auth.length === 751) {
+        const scan = await verifyInvitation(policy, auth);
+        if (!scan || closing || socket.destroyed) return deny();
+        const desktop = active.get(scan.room);
+        const attach = desktop && invitations.get(desktop)?.claim(scan);
+        if (!attach) return deny();
+        return ws.handleUpgrade(req, socket, head, attach);
+      }
+      const pending = await admitDesktop(policy, auth);
       if (!pending || closing || socket.destroyed) return deny();
       ws.handleUpgrade(req, socket, head, (client) => {
         passes.set(client, pending.passId);
@@ -42,7 +53,11 @@ export async function listenLocal(issuer: CryptoKey) {
         });
         let received = false;
         client.on("message", async (data, binary) => {
-          if (received || !binary || !Buffer.isBuffer(data)) return client.terminate();
+          if (!binary || !Buffer.isBuffer(data)) return client.terminate();
+          const room = invitations.get(client);
+          if (room && active.get(pending.room) === client && client.readyState === WebSocket.OPEN)
+            return room.control(data);
+          if (received) return client.terminate();
           received = true;
           const valid = await pending.prove(new Uint8Array(data)).catch(() => false);
           if (!valid || closing || client.readyState !== WebSocket.OPEN) return client.terminate();
@@ -56,6 +71,8 @@ export async function listenLocal(issuer: CryptoKey) {
           if (client.readyState !== WebSocket.OPEN) return;
           const old = active.get(pending.room);
           active.set(pending.room, client);
+          invitations.set(client, new Invitations(client, pending.passId, pending.expiresMs));
+          if (old) invitations.get(old)?.cancel();
           old?.close(4001, "Replaced");
           client.send(Uint8Array.of(1));
         });
@@ -70,7 +87,11 @@ export async function listenLocal(issuer: CryptoKey) {
     port: address.port,
     withdraw(passId: string) {
       withdrawn.add(passId);
-      for (const [client, id] of passes) if (id === passId) client.close(4003, "Withdrawn");
+      for (const [client, id] of passes)
+        if (id === passId) {
+          invitations.get(client)?.cancel();
+          client.close(4003, "Withdrawn");
+        }
     },
     close() {
       closing = true;

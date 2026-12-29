@@ -20,7 +20,7 @@ try {
     const pass = await issue(issuer.privateKey, Buffer.from(value, "hex"), server.origin);
     child.stdin.end(server.port + "\n" + pass.token + "\n");
     if ((await done)[0] !== 0) throw new Error("Desktop admission failed");
-    console.log("Desktop admitted. Rust proved ownership of the invited key over a local WebSocket.");
+    console.log("Desktop admitted. Signed invitation claimed, cancelled and replay denied.");
   } finally {
     child.kill();
   }
