@@ -158,3 +158,11 @@ Protocol self-review. Select the required approval when offering the channel and
 
 
 Implementation self-review. The relay compares socket identity on close, clears old timers and rejects pending IDs from earlier attempts. The desktop checks the sealed request against its active signing key and the current learner. The simulator reserves six seconds each for request and approval within the fifteen-second window. Tests cover dropped candidates, competing proofs, missing intent, stale cancellation, timeout, both refusal paths and successful replacement. The demo keeps credentials in memory and reconnects the original phone after a refused switch. Native persistence, UI and independent review remain outstanding.
+
+### Authenticated lesson (MR09)
+
+After the final desktop acceptance, either endpoint can send binary opcode 16, the current 16-byte channel ID and a Noise transport packet (17–388 bytes, at most 405 bytes total). Use the same transport states and counters as the authenticated return. The room checks the current socket, ID, expiry and registration before forwarding. Drop stale IDs. Never forward data from a candidate. Reject malformed data for the active channel. The existing ticket demo stays on its separate lab protocol.
+
+The desktop checks the active learner and paired phone before each operation. It sends one synthetic question. The phone sends the attempt ID and a one-to-three-digit answer. The desktop saves the answer and receipt together in memory. The test closes the phone socket after grading and before sending any receipt. Keep the desktop and exercise alive. Resume with a new proof, fresh channel and the saved grant. Retry the identical request. The same ID with different content must fail without altering the saved result.
+
+Protocol self-review. Only confirmed sockets can carry lesson packets. The receiver authenticates the payload before acting. A new session cannot use the old ID or transport. The relay sees packet sizes and timing and reports only aggregate counts. A desktop restart loses this synthetic receipt. Durable recovery, larger payloads and real learners remain outside the local check.
