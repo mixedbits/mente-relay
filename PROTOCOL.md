@@ -169,3 +169,11 @@ Protocol self-review. Only confirmed sockets can carry lesson packets. The recei
 
 
 Implementation self-review. The authenticated adapter counts requests for the lab subprotocol, scan and return upgrades, and forwarded transport packets. The end-to-end tests require one scan, two returns and zero lab tickets. The usual exchange takes four encrypted packets. A negative check inserts one changed retry before the original retry and verifies that the desktop still grades once. Noninteractive tests allow only the expected aggregate output and empty diagnostics. Interactive questions and feedback use the simulated endpoint console.
+
+### Worker admission (MR10)
+
+Use the same v1 bearer layouts and subprotocol as loopback. At the Worker boundary require GET, a WebSocket upgrade, no browser Origin, no body and exactly the configured HTTPS root URL without a query. The signed audience is the corresponding configured WSS origin. Never infer it from Host or forwarded headers. Reject the lab subprotocol, mixed protocol lists and duplicate or malformed credentials.
+
+Pin the issuer verification key and an explicit withdrawal list in trusted configuration. Reject invalid configuration, expired or withdrawn parents and invalid child envelopes before any room lookup. Return an empty 403 for admission refusal. After verification, look up the room by the digest of the signed desktop public key. Pass only upgrade, subprotocol and the verified bearer to the private room binding for independent verification and proof. No caller-supplied routing metadata crosses this boundary. An unavailable room returns an empty 503.
+
+Protocol self-review. A valid signature permits a room lookup only. Challenges, device authorization and invitation consumption still belong to the room. The local test binds a counting substitute. MR11 supplies the room lifecycle. Deployment stays disabled.
