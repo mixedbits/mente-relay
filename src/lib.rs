@@ -1,5 +1,6 @@
 //! Endpoint channel shared by the simulated devices. Identity storage belongs to the host.
 pub mod admission;
+pub mod pairing;
 
 use snow::{Builder, HandshakeState, TransportState};
 use zeroize::Zeroizing;
@@ -71,6 +72,18 @@ impl Handshake {
             return Err("unexpected handshake payload".into());
         }
         Ok(())
+    }
+    pub fn pairing_peer(&self) -> Result<([u8; 32], [u8; 32])> {
+        if !self.0.is_handshake_finished() {
+            return Err("Handshake incomplete".into());
+        }
+        Ok((
+            self.0
+                .get_remote_static()
+                .ok_or("Missing peer")?
+                .try_into()?,
+            self.0.get_handshake_hash().try_into()?,
+        ))
     }
     pub fn finish(self, expected: &[u8; 32]) -> Result<Channel> {
         if self.0.get_remote_static() != Some(expected.as_slice()) {

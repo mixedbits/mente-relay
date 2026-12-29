@@ -2,12 +2,31 @@
 use ed25519_dalek::{Signer, SigningKey};
 use menterelay_lab::admission::DesktopPass;
 use std::{
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     net::TcpStream,
     time::Duration,
 };
 use tungstenite::{Message, client::IntoClientRequest};
 use zeroize::Zeroizing;
+
+type Socket = tungstenite::WebSocket<TcpStream>;
+
+fn relay(
+    from: &mut Socket,
+    to: &mut Socket,
+    id: &[u8; 16],
+    packet: &[u8],
+) -> menterelay_lab::Result<Vec<u8>> {
+    let frame = [&[6u8][..], id, packet].concat();
+    from.send(Message::Binary(frame.into()))?;
+    let Message::Binary(received) = to.read()? else {
+        return Err("Interrupted".into());
+    };
+    if received.len() < 18 || received[0] != 6 || received[1..17] != *id {
+        return Err("Pairing cancelled".into());
+    }
+    Ok(received[17..].to_vec())
+}
 
 fn run() -> menterelay_lab::Result<()> {
     let mut seed = Zeroizing::new([0u8; 32]);
@@ -20,7 +39,11 @@ fn run() -> menterelay_lab::Result<()> {
     println!();
     std::io::stdout().flush()?;
     let mut input = Zeroizing::new(String::new());
-    std::io::stdin().take(512).read_to_string(&mut input)?;
+    let mut stdin = std::io::stdin().lock();
+    for _ in 0..2 {
+        stdin.by_ref().take(512).read_line(&mut input)?;
+    }
+    let pairing = std::env::args().nth(1).as_deref() == Some("--pair");
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
     let token = lines.next().ok_or("Missing pass")?;
@@ -29,7 +52,7 @@ fn run() -> menterelay_lab::Result<()> {
     let stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(4)))?;
     stream.set_write_timeout(Some(Duration::from_secs(4)))?;
-    let mut req = origin.into_client_request()?;
+    let mut req = origin.as_str().into_client_request()?;
     req.headers_mut()
         .insert("Authorization", format!("Bearer {token}").parse()?);
     req.headers_mut()
@@ -62,7 +85,10 @@ fn run() -> menterelay_lab::Result<()> {
     if ws.read()? != Message::Binary(vec![2].into()) {
         return Err("Registration failed".into());
     }
-    // In-process scan substitute. The pairing secret and handshake belong to MR06.
+    // In-process stand-in for the QR. Neither the secret nor channel key enters the scan header.
+    let mut secret = Zeroizing::new([0; 32]);
+    getrandom::fill(&mut *secret)?;
+    invite.check_channel(&channel.public)?;
     let envelope = Zeroizing::new(invite.envelope);
     let scan = || -> menterelay_lab::Result<_> {
         use std::fmt::Write;
@@ -86,8 +112,88 @@ fn run() -> menterelay_lab::Result<()> {
     let Message::Binary(notice) = ws.read()? else {
         return Err("Missing claim".into());
     };
-    if notice.first() != Some(&5) || !invite.claim(&notice[1..]) || invite.claim(&notice[1..]) {
+    if notice.first() != Some(&5) || !invite.claim(&notice[1..]) {
         return Err("Invalid claim".into());
+    }
+    if pairing {
+        use ed25519_dalek::Signature;
+        use menterelay_lab::{
+            Device, Mode, Role,
+            pairing::{Pending, confirmation},
+        };
+        const LEARNER: u64 = 1;
+        let id = invite.envelope[180..196].try_into()?;
+        let room = invite.envelope[196..228].try_into()?;
+        let mode = || Mode::Pair {
+            invitation: id,
+            secret: &secret,
+        };
+        let mobile = Device::generate()?;
+        let mut a = mobile.start(
+            Role::Phone {
+                desktop: channel.public,
+            },
+            mode(),
+            room,
+            &origin,
+        )?;
+        let mut b = channel.start(Role::Desktop, mode(), room, &origin)?;
+        b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
+        a.receive(&relay(&mut ws, &mut phone, &id, &b.send()?)?)?;
+        b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
+        let (_, phone_hash) = a.pairing_peer()?;
+        let (peer, desktop_hash) = b.pairing_peer()?;
+        let mut handset = a.finish(&channel.public)?;
+        let mut desktop = b.finish(&peer)?;
+        let mut signing_seed = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *signing_seed)?;
+        let signing = SigningKey::from_bytes(&signing_seed);
+        let sealed = handset.seal(&confirmation(&phone_hash, &mobile.public, &signing))?;
+        let proof = desktop.open(&relay(&mut phone, &mut ws, &id, &sealed)?)?;
+        let pending = Pending::verify(invite, LEARNER, peer, desktop_hash, &proof)?;
+        println!("confirm");
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        stdin.take(32).read_line(&mut answer)?;
+        // Read pending interruptions before saving the local record.
+        ws.send(Message::Binary(vec![4].into()))?;
+        let Message::Binary(now) = ws.read()? else {
+            return Err("Interrupted".into());
+        };
+        if now.len() != 9 || now[0] != 4 {
+            return Err("Cancelled".into());
+        }
+        let mut store = None;
+        if pending
+            .decide(answer.trim() == "approve", LEARNER, &mut store)
+            .is_err()
+        {
+            ws.send(Message::Binary(vec![3].into()))?;
+            println!("declined");
+            return Ok(());
+        }
+        let record = store.as_ref().ok_or("Missing approval")?;
+        let grant = record.grant(&pass, &key, u64::from_be_bytes(now[1..].try_into()?))?;
+        let packet = desktop.seal(&grant)?;
+        let received = handset.open(&relay(&mut ws, &mut phone, &id, &packet)?)?;
+        if received.len() != 372
+            || received[..162] != envelope[..162]
+            || received[162..164] != [1, 3]
+            || received[164..180] != envelope[164..180]
+            || received[196..260] != envelope[196..260]
+            || received[260..292] != signing.verifying_key().to_bytes()
+        {
+            return Err("Unexpected grant".into());
+        }
+        let signed = [
+            b"menterelay/v1/phone-pass\0".as_slice(),
+            &received[162..308],
+        ]
+        .concat();
+        key.verifying_key()
+            .verify_strict(&signed, &Signature::from_slice(&received[308..])?)?;
+        println!("paired");
+        return Ok(());
     }
     ws.send(Message::Binary(vec![3].into()))?;
     if ws.read()? != Message::Binary(vec![3].into()) {
