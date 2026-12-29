@@ -14,6 +14,10 @@ Review signed desktop admission and implement phone admission, invitation consum
 
 ## Desktop admission v1
 
+[Shared layout example](fixtures/desktop-v1.txt) · [Rust check](src/admission.rs) · [TypeScript check](layout.test.ts)
+
+The example uses synthetic byte sequences, an invalid domain and no signature. Tests append 64 zero bytes for parsing only. The issuer check must reject that input. Run `npm test` for both layout checks and the live loopback check with fresh signatures.
+
 This is the first invite-only connection step. It is separate from the lab ticket protocol. The production transport stays disabled. The local test uses a fresh issuer and a loopback origin for each run.
 
 1. **Desktop to edge.** Request a WebSocket upgrade on `/` with subprotocol `menterelay.v1` and exactly one Authorization header. Its value is `Bearer ` followed by 324 lowercase hexadecimal characters encoding a 162-byte pass. Reject other paths, query strings, browser origins, other subprotocols and ambiguous credentials. The expected relay origin is deployment configuration, never an incoming Host header.
