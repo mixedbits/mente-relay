@@ -1,6 +1,6 @@
 # Working on MenteRelay
 
-Read [SECRETS.md](SECRETS.md), [README.md](README.md) and [the lab protocol](PROTOCOL.md) first. This public repository contains a local experiment. Keep simulator behavior clearly separated from production guarantees.
+Read [SECRETS.md](SECRETS.md), [README.md](README.md) and [the lab protocol](PROTOCOL.md) first. This is the public MenteRelay product repository. Keep the planned architecture and local test instructions current. Keep simulator behavior clearly separated from production guarantees.
 
 ## Boundaries
 
@@ -12,7 +12,7 @@ Read [SECRETS.md](SECRETS.md), [README.md](README.md) and [the lab protocol](PRO
 ## Change workflow
 
 1. Check Git status and worktrees. Start a focused branch from updated main. Use an isolated worktree if another session has changes. Never discard unrelated edits.
-2. Keep changes small. Use Rust 2024, strict TypeScript and Node 24. Keep both lockfiles current. Explain new runtime dependencies. Format Rust with rustfmt.
+2. Keep changes small. Use Rust 2024, strict TypeScript and Node 24. Keep both lockfiles current. Explain new runtime dependencies. Format Rust with rustfmt. For architecture changes update docs/architecture.figurescript and regenerate docs/architecture.svg with FigureFactory.
 3. Document wire changes in PROTOCOL.md with message direction, version, limits, failure behavior and compatibility. Include positive and negative tests. Exercise disconnects, stale state and duplicate operations when changing recovery. Preserve empty handshake payloads.
 4. Run `npm ci`, `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `npm test`. Also run `npm run demo` after changing a user-visible flow. Report any skipped checks.
 5. Review protocol changes separately from implementation changes. Request review before merging. Keep production transport disabled until admission, key storage, revocation and recovery have been reviewed and tested on the intended platforms. Describe the limits of the review.

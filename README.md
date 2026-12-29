@@ -1,10 +1,28 @@
 # MenteRelay
 
-A local experiment for taking an OpenMente lesson on a phone while the desktop owns grading and progress.
+MenteRelay connects OpenMente Mobile to the learner’s desktop so they can take a class from their phone. The desktop remains the source of truth for lessons, grades and progress.
 
-Two simulated devices use real loopback WebSockets through a TypeScript relay. Rust handles the endpoint channels. One Rust process simulates both devices and their initial trust. The relay sees binary packets and reports totals.
+**In development.** You can [run a lesson locally](#try-it) today. The first release will support invited desktops.
+
+## Planned architecture
+
+![The phone and desktop open outbound WebSockets to MenteRelay. The phone renders figures locally. The desktop authorizes the learner, runs grading, contacts the chosen AI provider and saves progress.](docs/architecture.svg)
+
+Drawn with [FigureFactory](https://github.com/mixedbits/figure-factory) · [Edit the FigureScript](docs/architecture.figurescript)
+
+### Follow an answer from phone to desktop
+
+1. **Pair the phone.** The learner scans a one-time code and approves the device in the desktop app. The desktop associates that device with one learner.
+2. **Connect both devices.** Each opens an outbound secure WebSocket (WSS). A TypeScript Worker checks admission and sends both connections to one Cloudflare Durable Object per desktop. The arrows show who starts each connection. Messages travel both ways.
+3. **Send the answer.** The shared Rust channel encrypts the phone’s request. The room forwards it to the desktop. Only the endpoints hold the keys to lesson content. The relay can still observe connection metadata, timing and message sizes.
+4. **Grade and save.** The Rust shell checks the paired device. The local mobile API checks learner access. The desktop grades the answer, using the learner’s chosen AI provider when needed, and saves progress with a receipt.
+5. **Return feedback.** The phone receives the result through the same channel and renders figures locally with FigureFactory. If the connection drops after grading, the phone asks for the saved result using the same attempt ID.
+
+The desktop must be awake and online for live lessons. The relay does not host a copy of the course.
 
 ## Try it
+
+The local demo runs two simulated devices in one Rust process, connected through real loopback WebSockets and a TypeScript relay. The demo supplies their initial trust and uses disposable tickets.
 
 Use Node.js 24, npm and current stable Rust with Cargo. From the repository root run:
 
@@ -21,6 +39,6 @@ Each command starts a fresh relay on 127.0.0.1, uses disposable identities, then
 
 Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the disconnect demo. No external secrets are required. Read [the secrets policy](SECRETS.md) before contributing. See [AGENTS.md](AGENTS.md) for contribution conventions and [PROTOCOL.md](PROTOCOL.md) for the wire format.
 
-## Scope
+## Release readiness
 
-This is an unaudited lab. There is no native phone app, desktop integration, camera pairing, persistent receipt store or hosted service yet. The local adapter uses single-use tickets in place of production admission. Do not expose it to a network or enter private data.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The hosted Worker, signed admission, native clients, durable desktop receipts and device revocation are still under development. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
