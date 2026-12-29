@@ -2,7 +2,7 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR03](#mr03) — freeze the desktop admission examples. The signed desktop check and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
+**Next ticket** · [MR04](#mr04) — define phone invitations and returning-phone admission. The signed desktop check and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
@@ -18,20 +18,21 @@
 | --- | --- | --- |
 | MR01 · Encrypted lesson and receipt retry | [Initial implementation](https://github.com/mixedbits/mente-relay/commit/45a9746) · `npm run demo -- --drop-receipt` prints `Desktop grading runs: 1` | Simulated devices, disposable tickets and an in-memory result |
 | MR02 · Signed desktop admission | [PR #2](https://github.com/mixedbits/mente-relay/pull/2) · `npm run admission` prints `Desktop admitted` | Loopback issuer and verifier. No phone or lesson on this socket yet |
+| MR03 · Shared desktop admission examples | [Implementation](https://github.com/mixedbits/mente-relay/commit/be0e89c768578fbc2629a3e556450391deaef5fe) · `npm test` checks the [same bytes](fixtures/desktop-v1.txt) in Rust and TypeScript | Covers the desktop pass and proof only |
 
 ## A. One authenticated local lesson
 
-### MR03
+### MR04
 
-**Ready · Share desktop admission examples across Rust and TypeScript.** Requires MR02. Start in [admission.ts](admission.ts), [desktop-check.rs](src/bin/desktop-check.rs) and [PROTOCOL.md](PROTOCOL.md#desktop-admission-v1).
+**Ready · Specify phone admission.** Requires MR03. Start in [PROTOCOL.md](PROTOCOL.md#desktop-admission-v1) and use [the desktop example](fixtures/desktop-v1.txt) as the format reference. Keep this ticket focused on the contract before enabling any new connection path.
 
-- [ ] Extract the Rust byte-layout checks from the CLI so tests can exercise them without opening sockets.
-- [ ] Feed both implementations the same synthetic, non-credential examples for origin, body, challenge and bytes to sign. Never store a usable pass or private key.
-- [ ] Check exact bytes, field lengths, byte order, version, role, key and audience. Reject malformed examples. Keep the real random-key WebSocket check in `npm test`.
+- [ ] Define the invitation and returning-phone pass fields, signer, audience, lifetime, role and binding to the paired device. Specify renewal across desktop service-pass rotation.
+- [ ] Trace first pairing, reconnect, takeover and withdrawal. State which checks happen before room access, which require the desktop, and what the phone displays on refusal.
+- [ ] Add shared synthetic examples for valid layouts and wrong role, room, time and device. Require both implementations to agree on the expected fields and rejection cases.
+- [ ] Record a protocol review separately from implementation review. Resolve blocking findings before MR05.
 
 | ID | Depends on | Work and acceptance check |
 | --- | --- | --- |
-| MR04 | MR03 | **Specify phone admission.** Document invitation and returning-phone passes, key binding, expiry, renewal during service-pass rotation, and close reasons. Add shared valid and invalid examples. Record a protocol review separately from code review. |
 | MR05 | MR04 | **Issue one-use invitations.** Extend the Rust desktop and TypeScript verifier. An admitted desktop opens a short-lived invitation. Test expiry with a skewed desktop clock, cancellation, reuse, concurrent scans and a different room. A failed attempt requires a fresh invitation. |
 | MR06 | MR05 | **Pair and approve.** Exchange the pairing handshake through the room. Require local confirmation and bind both phone keys to one learner. Wrong confirmation, timeout or a learner switch leaves no usable grant. Never send the QR secret to the relay. |
 | MR07 | MR06 | **Admit a returning phone.** Verify its grant and fresh proof. Desktop must confirm the encrypted peer before forwarding lesson data. Reject removed, expired and mismatched credentials without evicting the current phone. |
