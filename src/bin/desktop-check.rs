@@ -40,6 +40,25 @@ fn relay_packet(
     Ok(received[17..].to_vec())
 }
 
+fn decision(
+    input: &mut impl BufRead,
+    prompt: &str,
+    expected: &str,
+) -> menterelay_lab::Result<bool> {
+    println!("{prompt}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    input.by_ref().take(32).read_line(&mut answer)?;
+    Ok(answer.trim() == expected)
+}
+
+fn check_replaced(socket: &mut Socket) -> menterelay_lab::Result<()> {
+    match socket.read()? {
+        Message::Close(Some(frame)) if u16::from(frame.code) == 4004 => Ok(()),
+        _ => Err("Missing replacement close".into()),
+    }
+}
+
 fn run() -> menterelay_lab::Result<()> {
     let mut seed = Zeroizing::new([0u8; 32]);
     getrandom::fill(&mut *seed)?;
@@ -56,7 +75,8 @@ fn run() -> menterelay_lab::Result<()> {
         stdin.by_ref().take(512).read_line(&mut input)?;
     }
     let mode_arg = std::env::args().nth(1);
-    let returning = mode_arg.as_deref() == Some("--return");
+    let handoff = mode_arg.as_deref() == Some("--handoff");
+    let returning = handoff || mode_arg.as_deref() == Some("--return");
     let pairing = returning || mode_arg.as_deref() == Some("--pair");
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
@@ -82,166 +102,233 @@ fn run() -> menterelay_lab::Result<()> {
     if ws.read()? != Message::Binary(vec![1].into()) {
         return Err("Rejected".into());
     }
-    ws.send(Message::Binary(vec![4].into()))?;
-    let Message::Binary(clock) = ws.read()? else {
-        return Err("Expected time".into());
-    };
-    if clock.len() != 9 || clock[0] != 4 {
-        return Err("Invalid time".into());
-    }
     let channel = menterelay_lab::Device::generate()?;
-    let mut invite = pass.invite(
-        &key,
-        &channel.public,
-        u64::from_be_bytes(clock[1..].try_into()?),
-    )?;
-    ws.send(Message::Binary(invite.registration().into()))?;
-    if ws.read()? != Message::Binary(vec![2].into()) {
-        return Err("Registration failed".into());
-    }
-    // In-process stand-in for the QR. Neither the secret nor channel key enters the scan header.
-    let mut secret = Zeroizing::new([0; 32]);
-    getrandom::fill(&mut *secret)?;
-    invite.check_channel(&channel.public)?;
-    let envelope = Zeroizing::new(invite.envelope);
-    let connect = |credential: &[u8]| -> menterelay_lab::Result<_> {
-        use std::fmt::Write;
-        let mut auth = Zeroizing::new(String::from("Bearer "));
-        for byte in credential {
-            write!(auth, "{byte:02x}")?;
-        }
-        let mut request = format!("ws://127.0.0.1:{port}").into_client_request()?;
-        request.headers_mut().insert("Authorization", auth.parse()?);
-        request
-            .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "menterelay.v1".parse()?);
-        let stream = TcpStream::connect(("127.0.0.1", port))?;
-        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
-        Ok(tungstenite::client(request, stream))
+    const LEARNER: u64 = 1;
+    let mut session = returning::Session {
+        learner: LEARNER,
+        active: None,
     };
-    let (mut phone, _) = connect(&envelope[..])?.map_err(|_| "Scan refused")?;
-    if phone.read()? != Message::Binary(vec![5].into()) {
-        return Err("Expected pending scan".into());
+    // A socket is disposable. Keep both endpoint identities through failed handoffs.
+    struct LivePhone<'a> {
+        socket: Socket,
+        saved: returning::SavedPhone<'a>,
+        record: menterelay_lab::pairing::Record,
     }
-    let Message::Binary(notice) = ws.read()? else {
-        return Err("Missing claim".into());
-    };
-    if notice.first() != Some(&5) || !invite.claim(&notice[1..]) {
-        return Err("Invalid claim".into());
-    }
-    if pairing {
-        use ed25519_dalek::Signature;
-        use menterelay_lab::{
-            Device, Mode, Role,
-            pairing::{Pending, confirmation},
-        };
-        const LEARNER: u64 = 1;
-        let id = invite.envelope[180..196].try_into()?;
-        let room = invite.envelope[196..228].try_into()?;
-        let mode = || Mode::Pair {
-            invitation: id,
-            secret: &secret,
-        };
-        let mobile = Device::generate()?;
-        let mut a = mobile.start(
-            Role::Phone {
-                desktop: channel.public,
-            },
-            mode(),
-            room,
-            &origin,
-        )?;
-        let mut b = channel.start(Role::Desktop, mode(), room, &origin)?;
-        b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
-        a.receive(&relay(&mut ws, &mut phone, &id, &b.send()?)?)?;
-        b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
-        let (_, phone_hash) = a.pairing_peer()?;
-        let (peer, desktop_hash) = b.pairing_peer()?;
-        let mut handset = a.finish(&channel.public)?;
-        let mut desktop = b.finish(&peer)?;
-        let mut signing_seed = Zeroizing::new([0; 32]);
-        getrandom::fill(&mut *signing_seed)?;
-        let signing = SigningKey::from_bytes(&signing_seed);
-        let sealed = handset.seal(&confirmation(&phone_hash, &mobile.public, &signing))?;
-        let proof = desktop.open(&relay(&mut phone, &mut ws, &id, &sealed)?)?;
-        let pending = Pending::verify(invite, LEARNER, peer, desktop_hash, &proof)?;
-        println!("confirm");
-        std::io::stdout().flush()?;
-        let mut answer = String::new();
-        stdin.take(32).read_line(&mut answer)?;
-        // Read pending interruptions before saving the local record.
+    let mut current: Option<LivePhone> = None;
+    loop {
         ws.send(Message::Binary(vec![4].into()))?;
-        let Message::Binary(now) = ws.read()? else {
-            return Err("Interrupted".into());
+        let Message::Binary(clock) = ws.read()? else {
+            return Err("Expected time".into());
         };
-        if now.len() != 9 || now[0] != 4 {
-            return Err("Cancelled".into());
+        if clock.len() != 9 || clock[0] != 4 {
+            return Err("Invalid time".into());
         }
-        let mut store = None;
-        if pending
-            .decide(answer.trim() == "approve", LEARNER, &mut store)
-            .is_err()
-        {
-            ws.send(Message::Binary(vec![3].into()))?;
-            println!("declined");
-            return Ok(());
+
+        let mut invite = pass.invite(
+            &key,
+            &channel.public,
+            u64::from_be_bytes(clock[1..].try_into()?),
+        )?;
+        ws.send(Message::Binary(invite.registration().into()))?;
+        if ws.read()? != Message::Binary(vec![2].into()) {
+            return Err("Registration failed".into());
         }
-        let record = store.as_ref().ok_or("Missing approval")?;
-        let grant = record.grant(&pass, &key, u64::from_be_bytes(now[1..].try_into()?))?;
-        let packet = desktop.seal(&grant)?;
-        let received = handset.open(&relay(&mut ws, &mut phone, &id, &packet)?)?;
-        if received.len() != 372
-            || received[..162] != envelope[..162]
-            || received[162..164] != [1, 3]
-            || received[164..180] != envelope[164..180]
-            || received[196..260] != envelope[196..260]
-            || received[260..292] != signing.verifying_key().to_bytes()
-        {
-            return Err("Unexpected grant".into());
-        }
-        let signed = [
-            b"menterelay/v1/phone-pass\0".as_slice(),
-            &received[162..308],
-        ]
-        .concat();
-        key.verifying_key()
-            .verify_strict(&signed, &Signature::from_slice(&received[308..])?)?;
-        if returning {
-            drop(phone);
-            ws.send(Message::Binary(
-                [&[8u8][..], &record.signing].concat().into(),
-            ))?;
-            if ws.read()? != Message::Binary(vec![8].into()) {
-                return Err("Registration failed".into());
+        // In-process stand-in for the QR. Neither the secret nor channel key enters the scan header.
+        let mut secret = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *secret)?;
+        invite.check_channel(&channel.public)?;
+        let envelope = Zeroizing::new(invite.envelope);
+        let connect = |credential: &[u8]| -> menterelay_lab::Result<_> {
+            use std::fmt::Write;
+            let mut auth = Zeroizing::new(String::from("Bearer "));
+            for byte in credential {
+                write!(auth, "{byte:02x}")?;
             }
-            // The verified grant above and the original pairing identity stay on the phone.
-            let saved = returning::SavedPhone {
-                device: &mobile,
-                signing: &signing,
-                grant: received.as_slice().try_into()?,
-                desktop: channel.public,
-                origin: &origin,
-                room,
+            let mut request = format!("ws://127.0.0.1:{port}").into_client_request()?;
+            request.headers_mut().insert("Authorization", auth.parse()?);
+            request
+                .headers_mut()
+                .insert("Sec-WebSocket-Protocol", "menterelay.v1".parse()?);
+            let stream = TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+            Ok(tungstenite::client(request, stream))
+        };
+        let (mut phone, _) = connect(&envelope[..])?.map_err(|_| "Scan refused")?;
+        if phone.read()? != Message::Binary(vec![5].into()) {
+            return Err("Expected pending scan".into());
+        }
+        let Message::Binary(notice) = ws.read()? else {
+            return Err("Missing claim".into());
+        };
+        if notice.first() != Some(&5) || !invite.claim(&notice[1..]) {
+            return Err("Invalid claim".into());
+        }
+        if pairing {
+            use ed25519_dalek::Signature;
+            use menterelay_lab::{
+                Device, Mode, Role,
+                pairing::{Pending, confirmation},
             };
-            let (mut reconnect, _) = connect(&received)?.map_err(|_| "Return refused")?;
-            saved.resume(&mut reconnect, &mut ws, &channel, record, LEARNER)?;
-            println!("returned");
+
+            let id = invite.envelope[180..196].try_into()?;
+            let room = invite.envelope[196..228].try_into()?;
+            let mode = || Mode::Pair {
+                invitation: id,
+                secret: &secret,
+            };
+            let mobile = Device::generate()?;
+            let mut a = mobile.start(
+                Role::Phone {
+                    desktop: channel.public,
+                },
+                mode(),
+                room,
+                &origin,
+            )?;
+            let mut b = channel.start(Role::Desktop, mode(), room, &origin)?;
+            b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
+            a.receive(&relay(&mut ws, &mut phone, &id, &b.send()?)?)?;
+            b.receive(&relay(&mut phone, &mut ws, &id, &a.send()?)?)?;
+            let (_, phone_hash) = a.pairing_peer()?;
+            let (peer, desktop_hash) = b.pairing_peer()?;
+            let mut handset = a.finish(&channel.public)?;
+            let mut desktop = b.finish(&peer)?;
+            let mut signing_seed = Zeroizing::new([0; 32]);
+            getrandom::fill(&mut *signing_seed)?;
+            let signing = SigningKey::from_bytes(&signing_seed);
+            let sealed = handset.seal(&confirmation(&phone_hash, &mobile.public, &signing))?;
+            let proof = desktop.open(&relay(&mut phone, &mut ws, &id, &sealed)?)?;
+            let pending = Pending::verify(invite, LEARNER, peer, desktop_hash, &proof)?;
+            let approved = decision(&mut stdin, "confirm", "approve")?;
+            // Read pending interruptions before saving the local record.
+            ws.send(Message::Binary(vec![4].into()))?;
+            let Message::Binary(now) = ws.read()? else {
+                return Err("Interrupted".into());
+            };
+            if now.len() != 9 || now[0] != 4 {
+                return Err("Cancelled".into());
+            }
+            let mut store = None;
+            if pending.decide(approved, LEARNER, &mut store).is_err() {
+                ws.send(Message::Binary(vec![3].into()))?;
+                println!("declined");
+                return Ok(());
+            }
+            let record = store.as_ref().ok_or("Missing approval")?;
+            let grant = record.grant(&pass, &key, u64::from_be_bytes(now[1..].try_into()?))?;
+            let packet = desktop.seal(&grant)?;
+            let received = handset.open(&relay(&mut ws, &mut phone, &id, &packet)?)?;
+            if received.len() != 372
+                || received[..162] != envelope[..162]
+                || received[162..164] != [1, 3]
+                || received[164..180] != envelope[164..180]
+                || received[196..260] != envelope[196..260]
+                || received[260..292] != signing.verifying_key().to_bytes()
+            {
+                return Err("Unexpected grant".into());
+            }
+            let signed = [
+                b"menterelay/v1/phone-pass\0".as_slice(),
+                &received[162..308],
+            ]
+            .concat();
+            key.verifying_key()
+                .verify_strict(&signed, &Signature::from_slice(&received[308..])?)?;
+            if returning {
+                drop(phone);
+                let register = if current.is_some() { 15u8 } else { 8 };
+                ws.send(Message::Binary(
+                    [&[register][..], &record.signing].concat().into(),
+                ))?;
+                if ws.read()? != Message::Binary(vec![register].into()) {
+                    return Err("Registration failed".into());
+                }
+                // The verified grant above and the original pairing identity stay on the phone.
+                let saved = returning::SavedPhone {
+                    device: mobile,
+                    signing,
+                    grant: Zeroizing::new(received.as_slice().try_into()?),
+                    desktop: channel.public,
+                    origin: &origin,
+                    room,
+                };
+                let (mut reconnect, _) = connect(&received)?.map_err(|_| "Return refused")?;
+                let accepted = saved.resume(
+                    &mut reconnect,
+                    &mut ws,
+                    &channel,
+                    record,
+                    &mut session,
+                    &mut stdin,
+                )?;
+                if let Some(mut original) = current.take() {
+                    if accepted {
+                        check_replaced(&mut original.socket)?;
+                        println!("switched");
+                    } else {
+                        original.socket.send(Message::Ping(vec![1].into()))?;
+                        if original.socket.read()? != Message::Pong(vec![1].into()) {
+                            return Err("Original disconnected".into());
+                        }
+                        // The first phone must still be able to use its saved identity.
+                        let (mut retry, _) =
+                            connect(&original.saved.grant[..])?.map_err(|_| "Retry refused")?;
+                        if !original.saved.resume(
+                            &mut retry,
+                            &mut ws,
+                            &channel,
+                            &original.record,
+                            &mut session,
+                            &mut stdin,
+                        )? {
+                            return Err("Could not reuse original credentials".into());
+                        }
+                        check_replaced(&mut original.socket)?;
+                        println!("kept");
+                    }
+                    return Ok(());
+                }
+                if !accepted {
+                    return Err("Initial return refused".into());
+                }
+                if handoff {
+                    let (mut retry, _) = connect(&received)?.map_err(|_| "Retry refused")?;
+                    if !saved.resume(
+                        &mut retry,
+                        &mut ws,
+                        &channel,
+                        record,
+                        &mut session,
+                        &mut stdin,
+                    )? {
+                        return Err("Reconnect refused".into());
+                    }
+                    check_replaced(&mut reconnect)?;
+                    current = Some(LivePhone {
+                        socket: retry,
+                        saved,
+                        record: store.take().ok_or("Missing record")?,
+                    });
+                    continue;
+                }
+                println!("returned");
+                return Ok(());
+            }
+            println!("paired");
             return Ok(());
         }
-        println!("paired");
+        ws.send(Message::Binary(vec![3].into()))?;
+        if ws.read()? != Message::Binary(vec![3].into()) {
+            return Err("Cancellation failed".into());
+        }
+        match connect(&envelope[..])? {
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
+                if response.status() == 403 => {}
+            _ => return Err("Expected replay denial".into()),
+        }
+        ws.close(None)?;
         return Ok(());
     }
-    ws.send(Message::Binary(vec![3].into()))?;
-    if ws.read()? != Message::Binary(vec![3].into()) {
-        return Err("Cancellation failed".into());
-    }
-    match connect(&envelope[..])? {
-        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
-            if response.status() == 403 => {}
-        _ => return Err("Expected replay denial".into()),
-    }
-    ws.close(None)?;
-    Ok(())
 }
 fn main() {
     if run().is_err() {

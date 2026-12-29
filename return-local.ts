@@ -7,6 +7,7 @@ type Session = {
   phone: WebSocket;
   grant: Grant;
   id: Buffer;
+  takeover: boolean;
   step: number;
   deadline: number;
   timer: ReturnType<typeof setTimeout>;
@@ -16,7 +17,7 @@ type Session = {
 export class Returns {
   private desktop: WebSocket;
   private passId: string;
-  private allowed?: string;
+  private allowed = new Set<string>();
   private candidates = new Set<WebSocket>();
   private pending?: Session;
   private active?: Session;
@@ -28,7 +29,7 @@ export class Returns {
   }
 
   clear() {
-    this.allowed = undefined;
+    this.allowed.clear();
     for (const phone of this.candidates) phone.terminate();
     this.candidates.clear();
     if (this.pending) this.end(this.pending);
@@ -50,7 +51,7 @@ export class Returns {
     return (
       this.desktop.readyState === WebSocket.OPEN &&
       this.passId === grant.passId &&
-      this.allowed === grant.signing &&
+      this.allowed.has(grant.signing) &&
       grant.valid()
     );
   }
@@ -81,8 +82,7 @@ export class Returns {
           !valid ||
           !this.eligible(grant) ||
           phone.readyState !== WebSocket.OPEN ||
-          this.pending ||
-          this.active
+          this.pending
         )
           return phone.terminate();
         const id = randomBytes(16);
@@ -91,12 +91,13 @@ export class Returns {
           phone,
           grant,
           id,
+          takeover: !!this.active && this.active.grant.signing !== grant.signing,
           step: 0,
           deadline,
           timer: setTimeout(() => this.end(session), Math.max(0, deadline - Date.now())),
         };
         this.pending = session;
-        const offer = Buffer.concat([Buffer.from([9]), id]);
+        const offer = Buffer.concat([Buffer.from([session.takeover ? 13 : 9]), id]);
         this.desktop.send(Buffer.concat([offer, Buffer.from(grant.signing, "hex")]));
         phone.send(offer);
       });
@@ -105,16 +106,21 @@ export class Returns {
   }
 
   control(frame: Buffer) {
-    if (frame[0] !== 8) return this.forward(this.desktop, frame);
-    if (frame.length !== 1 && frame.length !== 33) return this.desktop.terminate();
-    const key = frame.length === 33 ? frame.toString("hex", 1) : undefined;
-    // Registering a different key is not implicit takeover.
-    if (key && this.allowed && this.allowed !== key) return this.desktop.send(Uint8Array.of(0));
-    if (this.allowed !== key) {
-      this.clear();
-      this.allowed = key;
+    const op = frame[0];
+    if (op === 12) {
+      if (this.pending && this.pending.id.equals(frame.subarray(1))) this.end(this.pending);
+      return;
     }
-    this.desktop.send(Uint8Array.of(8));
+    if (op !== 8 && op !== 15) return this.forward(this.desktop, frame);
+    if (op === 8 && frame.length === 1) this.clear();
+    else {
+      if (frame.length !== 33) return this.desktop.send(Uint8Array.of(0));
+      const key = frame.toString("hex", 1);
+      if (!this.allowed.has(key) && this.allowed.size >= (op === 8 ? 1 : 2))
+        return this.desktop.send(Uint8Array.of(0));
+      this.allowed.add(key);
+    }
+    this.desktop.send(Uint8Array.of(op));
   }
 
   private forward(sender: WebSocket, frame: Buffer) {
@@ -123,10 +129,12 @@ export class Returns {
     const fromPhone = s.step % 2 === 0;
     const last = s.step === 3;
     const length = frame.length - 17;
-    const validSize = s.step < 2 ? length > 0 && length <= 256 : length === (last ? 32 : 64);
+    const confirmationBytes = s.takeover ? 65 : 64;
+    const acceptance = s.takeover ? 14 : 11;
+    const validSize = s.step < 2 ? length > 0 && length <= 256 : length === (last ? 32 : confirmationBytes);
     if (
       !validSize ||
-      frame[0] !== (last ? 11 : 10) ||
+      frame[0] !== (last ? acceptance : 10) ||
       sender !== (fromPhone ? s.phone : this.desktop) ||
       !this.eligible(s.grant) ||
       s.phone.readyState !== WebSocket.OPEN ||
@@ -137,7 +145,15 @@ export class Returns {
     if (last) {
       clearTimeout(s.timer);
       this.pending = undefined;
+      const previous = this.active;
       this.active = s;
+      // A late proof or close must not replace the channel we just accepted.
+      for (const candidate of this.candidates) candidate.terminate();
+      this.candidates.clear();
+      if (previous) {
+        clearTimeout(previous.timer);
+        previous.phone.close(4004, "Replaced");
+      }
       const expire = () => {
         if (this.active !== s) return;
         const remaining = s.grant.expiresMs - Date.now();

@@ -43,7 +43,7 @@ This step does not authorize a learner or implement phone admission. The hosted 
 
 ## Phone admission v1
 
-**Local scope (MR07).** Loopback supports a simulated scan, desktop approval, encrypted delivery of a signed grant and one return. Session handoff follows in MR08. The loopback ticket format stays separate.
+**Local scope (MR07).** Loopback supports a simulated scan, desktop approval, encrypted delivery of a signed grant and one return. The [handoff extension](#local-session-handoff-mr08) adds a second simulated phone. The loopback ticket format stays separate.
 
 ### Envelope
 
@@ -143,7 +143,7 @@ The phone checks its saved grant, opens a fresh socket with the role 3 envelope 
 | Desktop to phone via room | 11 plus channel ID and sealed ID (32 bytes including tag) after learner and device confirmation |
 | Room to desktop | 12 plus channel ID if the pending channel ends before acceptance |
 
-Protocol self-review. Recheck authorization after asynchronous proof and before promotion. The desktop checks the recorded channel key during Noise IK and verifies the first authenticated phone message against the offered channel, registered key and current learner. The phone verifies the sealed acknowledgement. Refuse stale messages, timeouts and competing candidates without changing an established session. The local adapter accepts no lesson frames yet. Session replacement belongs to MR08.
+Protocol self-review. Recheck authorization after asynchronous proof and before promotion. The desktop checks the recorded channel key during Noise IK and verifies the first authenticated phone message against the offered channel, registered key and current learner. The phone verifies the sealed acknowledgement. Refuse stale messages, timeouts and competing candidates without changing an established session. The local adapter accepts no lesson frames yet. See MR08 for replacement behavior.
 
 
 Implementation self-review. The adapter bounds outstanding proof attempts to four per desktop and permits one pending return. A live session blocks all contenders. Tests exercise expiry during proof, repeated and invalid replies, the 15-second confirmation deadline, registration removal and a live phone surviving competing returns. The Rust check retains the verified grant in memory and uses a new socket and channel. This is local verification only. Production transport and credential storage still require independent review.
@@ -155,3 +155,6 @@ The MR07 exchange still applies to a first connection and same-key reconnect. A 
 For a different key while a phone is active, substitute offer opcode 13 for 9 on both sockets. Keep the 15-second deadline. Only proceed on explicit phone takeover intent. Append byte 1 to the ID and signing key **inside** the sealed phone confirmation (65 bytes including tag). The desktop compares the offered key with its own current record, verifies the channel and intent and requires a separate local approval for the displayed learner. Send opcode 14 instead of 11 with the sealed acknowledgement. A normal return cannot authorize takeover. On refusal send 12 and the pending ID from the desktop. The room cancels just that candidate and acknowledges with 12 and the ID.
 
 Protocol self-review. Select the required approval when offering the channel and never downgrade a pending takeover. Ignore stale channel IDs. A failed proof, cancelled handshake, missing approval or deadline leaves the old connection untouched. Only after the correct final desktop frame may the room promote the new socket and close the previous one with 4004. Invalidate competing outstanding proofs on promotion. A displaced phone waits for user action. A refusal or late close must never erase device credentials. No lesson traffic or hosted listener is enabled.
+
+
+Implementation self-review. The relay compares socket identity on close, clears old timers and rejects pending IDs from earlier attempts. The desktop checks the sealed request against its active signing key and the current learner. The simulator reserves six seconds each for request and approval within the fifteen-second window. Tests cover dropped candidates, competing proofs, missing intent, stale cancellation, timeout, both refusal paths and successful replacement. The demo keeps credentials in memory and reconnects the original phone after a refused switch. Native persistence, UI and independent review remain outstanding.
