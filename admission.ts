@@ -91,7 +91,10 @@ export async function admitDesktop(policy: Policy, authorization: string) {
 export const invitationLabel = utf8.encode("menterelay/v1/invitation\0");
 
 // Only the signed envelope travels through the relay. The phone checks the QR channel binding.
-export async function verifyInvitation(policy: Policy, authorization: string) {
+export const grantLabel = utf8.encode("menterelay/v1/phone-pass\0");
+const phoneProofLabel = utf8.encode("menterelay/v1/phone-proof\0");
+
+async function verifyChild(policy: Policy, authorization: string, role: 2 | 3) {
   if (authorization.length !== 751 || !/^Bearer [0-9a-f]{744}$/.test(authorization)) return null;
   const parent = await verifyParent(policy, authorization.slice(0, 331));
   if (!parent) return null;
@@ -102,26 +105,71 @@ export async function verifyInvitation(policy: Policy, authorization: string) {
   const expires = view.getBigUint64(138);
   if (
     body[0] !== 1 ||
-    body[1] !== 2 ||
+    body[1] !== role ||
     hex(body.slice(2, 18)) !== parent.passId ||
     hex(body.slice(34, 66)) !== parent.room ||
     !body.slice(66, 98).every((b, i) => b === parent.body[66 + i]) ||
     issued < parent.issued ||
     expires > parent.expires ||
     expires <= issued ||
-    expires - issued > 300n
+    expires - issued > (role === 2 ? 300n : 30n * 86400n)
   )
     return null;
-  const signed = new Uint8Array([...invitationLabel, ...body]);
+  const signed = new Uint8Array([...(role === 2 ? invitationLabel : grantLabel), ...body]);
   if (!(await crypto.subtle.verify("Ed25519", parent.key, envelope.slice(308), signed))) return null;
-  const fingerprint = hex(await digest(envelope));
-  const now = BigInt(Math.floor(policy.now() / 1000));
-  if (!parent.valid() || now < issued || now >= expires) return null;
+  const fingerprint = role === 2 ? hex(await digest(envelope)) : "";
+  const valid = () => {
+    const now = BigInt(Math.floor(policy.now() / 1000));
+    return parent.valid() && issued <= now && now < expires;
+  };
+  if (!valid()) return null;
   return {
     room: parent.room,
     passId: parent.passId,
     id: hex(body.slice(18, 34)),
     expiresMs: Number(expires) * 1000,
     fingerprint,
+    body,
+    valid,
+  };
+}
+
+export function verifyInvitation(policy: Policy, authorization: string) {
+  return verifyChild(policy, authorization, 2);
+}
+
+export async function verifyGrant(policy: Policy, authorization: string) {
+  const grant = await verifyChild(policy, authorization, 3);
+  if (!grant) return null;
+  const raw = grant.body.slice(98, 130);
+  const key = await crypto.subtle.importKey("raw", raw, "Ed25519", false, ["verify"]);
+  if (!grant.valid()) return null;
+  return {
+    room: grant.room,
+    passId: grant.passId,
+    expiresMs: grant.expiresMs,
+    valid: grant.valid,
+    signing: hex(raw),
+    challenge() {
+      const nonce = crypto.getRandomValues(new Uint8Array(32));
+      const input = new Uint8Array([...phoneProofLabel, ...grant.body, ...nonce]);
+      const deadline = policy.now() + deadlineMs;
+      let used = false;
+      return {
+        nonce,
+        async prove(signature: Uint8Array<ArrayBuffer>) {
+          if (used) return false;
+          used = true;
+          return (
+            signature.length === 64 &&
+            policy.now() < deadline &&
+            grant.valid() &&
+            (await crypto.subtle.verify("Ed25519", key, signature, input)) &&
+            policy.now() < deadline &&
+            grant.valid()
+          );
+        },
+      };
+    },
   };
 }

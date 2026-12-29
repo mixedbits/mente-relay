@@ -76,6 +76,16 @@ impl Pending {
 }
 
 impl Record {
+    pub fn check_return(&self, current: u64, id: &[u8; 16], opened: &[u8]) -> Result<()> {
+        if current != self.learner
+            || opened.len() != 48
+            || opened[..16] != *id
+            || opened[16..] != self.signing
+        {
+            return Err("Return identity mismatch".into());
+        }
+        Ok(())
+    }
     pub fn grant(&self, pass: &DesktopPass, key: &SigningKey, time: u64) -> Result<[u8; 372]> {
         pass.child(key, 3, &self.signing, time)
     }
@@ -84,6 +94,22 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn return_requires_current_learner_and_bound_channel_message() {
+        let record = Record {
+            learner: 1,
+            channel: [1; 32],
+            signing: [2; 32],
+        };
+        let id = [3; 16];
+        let mut opened = [id.as_slice(), &record.signing].concat();
+        assert!(record.check_return(1, &id, &opened).is_ok());
+        assert!(record.check_return(2, &id, &opened).is_err());
+        assert!(record.check_return(1, &[4; 16], &opened).is_err());
+        assert!(record.check_return(1, &id, &opened[..47]).is_err());
+        opened[16] ^= 1;
+        assert!(record.check_return(1, &id, &opened).is_err());
+    }
     #[test]
     fn approval_is_local_single_use_and_learner_bound() {
         let prompt = || Pending {

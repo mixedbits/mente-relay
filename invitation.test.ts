@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { digest, invitationLabel, proofInput, protocol, verifyInvitation } from "./admission.ts";
+import {
+  digest,
+  grantLabel,
+  verifyGrant,
+  invitationLabel,
+  proofInput,
+  protocol,
+  verifyInvitation,
+} from "./admission.ts";
 import { listenLocal } from "./admission-local.ts";
 import { issue, newIdentity } from "./fixture-issuer.ts";
 
@@ -12,7 +20,7 @@ async function fixture(issuer: CryptoKey, origin: string, now: number) {
   const pass = await issue(issuer, raw, origin, now, now + 600);
   const sign = async (data: Uint8Array<ArrayBuffer>) =>
     Buffer.from(await crypto.subtle.sign("Ed25519", key.privateKey, data));
-  async function invitation(edit?: (body: Buffer) => void) {
+  async function invitation(edit?: (body: Buffer) => void, label = invitationLabel) {
     const body = Buffer.alloc(146);
     body.set([1, 2]);
     body.set(pass.body.slice(2, 18), 2);
@@ -23,7 +31,7 @@ async function fixture(issuer: CryptoKey, origin: string, now: number) {
     body.writeBigUInt64BE(BigInt(now), 130);
     body.writeBigUInt64BE(BigInt(now + 300), 138);
     edit?.(body);
-    const signature = await sign(new Uint8Array([...invitationLabel, ...body]));
+    const signature = await sign(new Uint8Array([...label, ...body]));
     const envelope = Buffer.concat([Buffer.from(pass.token, "hex"), body, signature]);
     const frame = Buffer.concat([
       Buffer.from([2]),
@@ -31,7 +39,7 @@ async function fixture(issuer: CryptoKey, origin: string, now: number) {
       body.subarray(138),
       await digest(new Uint8Array(envelope)),
     ]);
-    return { frame, auth: "Bearer " + envelope.toString("hex") };
+    return { frame, body, auth: "Bearer " + envelope.toString("hex") };
   }
   return { invitation, pass, sign };
 }
@@ -137,5 +145,131 @@ test(
     await ended;
     await deny(next.auth);
     assert.equal(desktop.readyState, WebSocket.OPEN);
+  },
+);
+
+async function returning(issuer: CryptoKey, origin: string, now: number) {
+  const desktop = await fixture(issuer, origin, now);
+  const phone = await newIdentity();
+  const raw = Buffer.from(await crypto.subtle.exportKey("raw", phone.publicKey));
+  const grant = await desktop.invitation((body) => {
+    body[1] = 3;
+    body.set(raw, 98);
+  }, grantLabel);
+  async function sign(nonce: Uint8Array) {
+    const input = Buffer.concat([Buffer.from("menterelay/v1/phone-proof\0"), grant.body, nonce]);
+    return new Uint8Array(await crypto.subtle.sign("Ed25519", phone.privateKey, input));
+  }
+  return { desktop, grant, raw, sign };
+}
+
+test("return proof is fresh, single use and time limited even during withdrawal", async () => {
+  const issuer = await newIdentity();
+  const origin = "wss://relay.invalid";
+  const { desktop, grant, sign } = await returning(issuer.privateKey, origin, 100);
+  let now = 100000;
+  let withdrawn = false;
+  const policy = { origin, issuer: issuer.publicKey, now: () => now, withdrawn: () => withdrawn };
+  const verified = await verifyGrant(policy, grant.auth);
+  assert.ok(verified);
+  assert.equal(await verifyInvitation(policy, grant.auth), null);
+  assert.equal(await verifyGrant(policy, (await desktop.invitation()).auth), null);
+  const other = await desktop.invitation((body) => {
+    body[1] = 3;
+  });
+  assert.equal(await verifyGrant(policy, other.auth), null);
+  const first = verified.challenge();
+  const signature = await sign(first.nonce);
+  assert.deepEqual(await Promise.all([first.prove(signature), first.prove(signature)]), [true, false]);
+  const next = verified.challenge();
+  assert.equal(await next.prove(signature), false);
+  assert.equal(await next.prove(await sign(next.nonce)), false);
+  const late = verified.challenge();
+  now += 10000;
+  assert.equal(await late.prove(await sign(late.nonce)), false);
+  const removed = verified.challenge();
+  withdrawn = true;
+  assert.equal(await removed.prove(await sign(removed.nonce)), false);
+  withdrawn = false;
+  now = 399999;
+  const expired = verified.challenge();
+  now++;
+  assert.equal(await expired.prove(await sign(expired.nonce)), false);
+  assert.equal(await verifyGrant(policy, grant.auth), null);
+});
+
+test(
+  "only the allowed phone can resume and failed contenders preserve the accepted socket",
+  { timeout: 5000 },
+  async (t) => {
+    const issuer = await newIdentity();
+    const lab = await listenLocal(issuer.publicKey);
+    t.after(() => lab.close());
+    const { desktop, grant, raw, sign } = await returning(
+      issuer.privateKey,
+      lab.origin,
+      Math.floor(Date.now() / 1000),
+    );
+    const connect = (auth: string) =>
+      new WebSocket(lab.origin, protocol, { headers: { Authorization: auth } });
+    const ws = connect("Bearer " + desktop.pass.token);
+    const [nonce] = await once(ws, "message");
+    async function exchange(from: WebSocket, to: WebSocket, frame: Uint8Array): Promise<Buffer> {
+      const received = once(to, "message");
+      from.send(frame);
+      return (await received)[0];
+    }
+    await exchange(ws, ws, await desktop.sign(proofInput(desktop.pass.body, nonce)));
+    const register = Buffer.concat([Buffer.from([8]), raw]);
+    const denied = () => assert.rejects(once(connect(grant.auth), "open"), /403/);
+    await denied();
+    const wrong = Buffer.from(register);
+    wrong[1] ^= 1;
+    await exchange(ws, ws, wrong);
+    await denied();
+    await exchange(ws, ws, Buffer.from([8]));
+    await exchange(ws, ws, register);
+    // Force the confirmation deadline without sleeping. A delayed handshake cannot reclaim the slot.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const slow = connect(grant.auth);
+    const [slowNonce] = await once(slow, "message");
+    const slowNotice = once(ws, "message");
+    const slowOffer = await exchange(slow, slow, await sign(slowNonce));
+    await slowNotice;
+    const cancelled = once(ws, "message");
+    const ended = once(slow, "close");
+    t.mock.timers.tick(15000);
+    slow.send(Buffer.concat([Buffer.from([10]), slowOffer.subarray(1), Buffer.alloc(32)]));
+    assert.equal((await cancelled)[0][0], 12);
+    await ended;
+    const phone = connect(grant.auth);
+    const [challenge] = await once(phone, "message");
+    const proof = await sign(challenge);
+    const notice = once(ws, "message");
+    const offer = await exchange(phone, phone, proof);
+    assert.ok((await notice)[0].subarray(17).equals(raw));
+    const packet = (op: number, size: number) =>
+      Buffer.concat([Buffer.from([op]), offer.subarray(1), Buffer.alloc(size)]);
+    // Exercise only relay sequencing here. The Rust smoke test uses real encrypted frames.
+    await exchange(phone, ws, packet(10, 32));
+    await exchange(ws, phone, packet(10, 32));
+    await exchange(phone, ws, packet(10, 64));
+    assert.equal((await exchange(ws, phone, packet(11, 32)))[0], 11);
+    assert.equal((await exchange(ws, ws, wrong))[0], 0);
+    for (const replay of [true, false]) {
+      const contender = connect(grant.auth);
+      const [fresh] = await once(contender, "message");
+      const closed = once(contender, "close");
+      contender.send(replay ? proof : await sign(fresh));
+      await closed;
+    }
+    const pong = once(phone, "pong");
+    phone.ping();
+    await pong;
+    const disconnected = once(phone, "close");
+    await exchange(ws, ws, Buffer.from([8]));
+    await disconnected;
+    await denied();
+    assert.equal(ws.readyState, WebSocket.OPEN);
   },
 );

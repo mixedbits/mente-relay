@@ -5,11 +5,12 @@ import { listenLocal } from "./admission-local.ts";
 import { newIdentity, issue } from "./fixture-issuer.ts";
 
 const mode = process.argv[2];
-const pairing = mode === "--pair" || mode === "--test-approve" || mode === "--test-refuse";
+const returning = mode === "--return" || mode === "--test-return";
+const pairing = returning || mode === "--pair" || mode === "--test-approve" || mode === "--test-refuse";
 const issuer = await newIdentity();
 const server = await listenLocal(issuer.publicKey);
 try {
-  const child = spawn("target/debug/desktop-check", pairing ? ["--pair"] : [], {
+  const child = spawn("target/debug/desktop-check", returning ? ["--return"] : pairing ? ["--pair"] : [], {
     stdio: ["pipe", "pipe", "inherit"],
     timeout: pairing ? 40000 : 10000,
   });
@@ -23,8 +24,8 @@ try {
     child.stdin.write(server.port + "\n" + pass.token + "\n");
     if (pairing) {
       if ((await lines.next()).value !== "confirm") throw new Error("Phone identity check failed");
-      let approve = mode === "--test-approve";
-      if (mode === "--pair") {
+      let approve = mode === "--test-approve" || mode === "--test-return";
+      if (mode === "--pair" || mode === "--return") {
         const prompt = createInterface({ input: process.stdin, output: process.stdout });
         console.log("Pair this simulated phone with Demo learner? Type approve within 30 seconds.");
         const timer = setTimeout(() => prompt.close(), 30000);
@@ -37,9 +38,15 @@ try {
       }
       child.stdin.end(approve ? "approve\n" : "deny\n");
       const result = (await lines.next()).value;
-      if (result !== (approve ? "paired" : "declined") || (await done)[0] !== 0)
+      if (result !== (approve ? (returning ? "returned" : "paired") : "declined") || (await done)[0] !== 0)
         throw new Error("Pairing check failed");
-      console.log(approve ? "Phone paired. Encrypted grant verified." : "Pairing declined. No grant issued.");
+      console.log(
+        approve
+          ? returning
+            ? "Phone reconnected. Desktop confirmed the encrypted session."
+            : "Phone paired. Encrypted grant verified."
+          : "Pairing declined. No grant issued.",
+      );
     } else {
       child.stdin.end();
       if ((await done)[0] !== 0) throw new Error("Desktop admission failed");
