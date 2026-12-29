@@ -1,0 +1,17 @@
+# name body expected-role verifier-time byte-offset replacement-byte result
+first-scan invite 2 1800000000 - - accept
+last-second invite 2 1800000299 - - accept
+return grant 3 1800003599 - - accept
+wrong-role invite 3 1800000000 - - reject
+wrong-version grant 3 1800000000 0 2 reject
+wrong-parent invite 2 1800000000 2 255 reject
+wrong-room grant 3 1800000000 34 0 reject
+wrong-origin invite 2 1800000000 66 0 reject
+wrong-channel invite 2 1800000000 98 0 reject
+wrong-phone grant 3 1800000000 98 0 reject
+future invite 2 1799999999 - - reject
+expired invite 2 1800000300 - - reject
+expired-grant grant 3 1800003600 - - reject
+before-parent grant 3 1800000000 136 0 reject
+over-five-minutes invite 2 1800000000 145 45 reject
+past-parent grant 3 1800000000 145 17 reject
