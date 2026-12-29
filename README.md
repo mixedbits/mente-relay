@@ -24,12 +24,20 @@ The desktop must be awake and online for live lessons. The relay does not host a
 
 ## Try it
 
-The local demo runs two simulated devices in one Rust process, connected through real loopback WebSockets and a TypeScript relay. The demo supplies their initial trust and uses disposable tickets.
+Run an authenticated lesson with a simulated phone and desktop in one Rust process. They connect through real loopback WebSockets and a TypeScript relay.
 
 Use Node.js 24, npm and current stable Rust with Cargo. From the repository root run:
 
 ```sh
 npm ci
+npm run lesson
+```
+
+Type `approve` to pair the phone. Answer the question with one to three digits, or press Enter for 42. The phone disconnects just after grading, proves its identity again and resends the same attempt. The recovered receipt should match your answer and the desktop should report **one grading run**. The relay counts one scan, two returns, four encrypted packets and zero lab tickets.
+
+### Other local checks
+
+```sh
 npm run admission
 npm run pair
 npm run return
@@ -47,12 +55,12 @@ npm run demo -- --drop-receipt
 
 **Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. The desktop registers a short-lived signed invitation. A second loopback socket simulates a scan. The desktop cancels it and the client checks that replay is denied. No real device or cloud account is needed.
 
-**Lesson flow.** The sample asks **What is 6 × 7?** The default answer is 42. Pass a one-to-three-digit answer to change it. The disconnect option closes both sockets after grading and before sending the receipt. The simulated phone reconnects with a fresh channel and repeats the same attempt. Look for **Desktop grading runs: 1**. Combine both options to retry an incorrect answer.
+**Original ticket demo.** The sample asks **What is 6 × 7?** The default answer is 42. Pass a one-to-three-digit answer to change it. The disconnect option closes both sockets after grading and before sending the receipt. The simulated phone reconnects with a fresh channel and repeats the same attempt. Look for **Desktop grading runs: 1**. Combine both options to retry an incorrect answer.
 
-The admission and lesson commands run separately. The lesson demo still uses disposable tickets. Each command starts a fresh relay on 127.0.0.1, uses disposable identities, then exits. The first build downloads dependencies. No cloud account, API key or real lesson is needed.
+Only `npm run demo` uses disposable lab tickets. Each command starts a fresh relay on 127.0.0.1, uses disposable identities, then exits. The first build downloads dependencies. No cloud account, API key or real lesson is needed.
 
 Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the disconnect demo. No external secrets are required. Read [the secrets policy](SECRETS.md) before contributing. See [AGENTS.md](AGENTS.md) for contribution conventions and [PROTOCOL.md](PROTOCOL.md) for the wire format.
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. Signed admission, pairing and return run separately from the lesson demo. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

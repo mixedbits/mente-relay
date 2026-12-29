@@ -291,6 +291,12 @@ test(
         },
       };
     }
+    const early = await attempt(grant.auth, sign, 9);
+    const blocked = once(ws, "message");
+    early.client.send(early.frame(16, 32));
+    assert.equal((await blocked)[0][0], 12);
+    assert.equal(lab.stats.packets, 0);
+    await alive(phone);
     const interrupted = await attempt(grant.auth, sign, 9);
     const lost = once(ws, "message");
     interrupted.client.terminate();
@@ -340,6 +346,14 @@ test(
     await lateClose;
     ws.send(retry.frame(12, 0));
     await alive(approved.client);
+    // Old IDs in either direction must not reach the replacement socket.
+    ws.send(retry.frame(16, 32));
+    approved.client.send(retry.frame(16, 32));
+    const down = approved.frame(16, 388);
+    assert.ok(down.equals(await exchange(ws, approved.client, down)));
+    const up = approved.frame(16, 17);
+    assert.ok(up.equals(await exchange(approved.client, ws, up)));
+    assert.equal(lab.stats.packets, 2);
     const disconnected = once(approved.client, "close");
     await exchange(ws, ws, Buffer.from([8]));
     await disconnected;

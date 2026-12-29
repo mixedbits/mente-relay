@@ -1,4 +1,5 @@
 //! Two simulated devices. Only handshake packets and ciphertext cross the sockets.
+use menterelay_lab::exercise::{Exercise, QUESTION};
 use menterelay_lab::{Channel, Device, Mode, Result, Role};
 use std::{io::Read, net::TcpStream, time::Duration};
 use tungstenite::{Message, WebSocket, client::IntoClientRequest};
@@ -98,33 +99,6 @@ impl Link {
     }
 }
 
-#[derive(Default)]
-struct Exercise {
-    saved: Option<(String, String)>,
-    grades: u32,
-}
-impl Exercise {
-    fn submit(&mut self, message: &[u8]) -> Result<String> {
-        let answer = std::str::from_utf8(message)?
-            .strip_prefix("attempt-1:")
-            .ok_or("Unknown operation")?;
-        if let Some((previous, receipt)) = &self.saved {
-            if previous != answer {
-                return Err("Attempt already used".into());
-            }
-            return Ok(receipt.clone());
-        }
-        self.grades += 1;
-        let grade = if answer == "42" {
-            "Correct"
-        } else {
-            "Try again"
-        };
-        let receipt = format!("attempt-1: {grade}");
-        self.saved = Some((answer.into(), receipt.clone()));
-        Ok(receipt)
-    }
-}
 fn main() -> Result<()> {
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
@@ -146,7 +120,7 @@ fn main() -> Result<()> {
     println!("Paired simulated endpoints over loopback (Noise XKpsk3).");
     println!(
         "Phone received: {}",
-        String::from_utf8(link.reply(b"What is 6 x 7?")?)?
+        String::from_utf8(link.reply(QUESTION)?)?
     );
     println!("Phone submitted: {answer}");
     let request = format!("attempt-1:{answer}");
@@ -163,13 +137,5 @@ fn main() -> Result<()> {
     );
     println!("Desktop grading runs: {}", exercise.grades);
     assert_eq!(exercise.grades, 1);
-    Ok(())
-}
-#[test]
-fn retries_are_bound_to_the_answer() -> Result<()> {
-    let mut e = Exercise::default();
-    assert_eq!(e.submit(b"attempt-1:42")?, e.submit(b"attempt-1:42")?);
-    assert!(e.submit(b"attempt-1:41").is_err());
-    assert_eq!(e.grades, 1);
     Ok(())
 }

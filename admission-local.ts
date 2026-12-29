@@ -16,6 +16,7 @@ import {
 export async function listenLocal(issuer: CryptoKey) {
   const server = createServer((_, res) => res.writeHead(404).end());
   const ws = new WebSocketServer({ noServer: true, maxPayload: 405, perMessageDeflate: false });
+  const stats = { packets: 0, labTickets: 0, scans: 0, returns: 0 };
   const withdrawn = new Set<string>();
   const passes = new Map<WebSocket, string>();
   const returns = new WeakMap<WebSocket, Returns>();
@@ -29,6 +30,7 @@ export async function listenLocal(issuer: CryptoKey) {
   const policy: Policy = { origin, issuer, now: Date.now, withdrawn: (id) => withdrawn.has(id) };
   let closing = false;
   server.on("upgrade", async (req, socket, head) => {
+    if (req.headers["sec-websocket-protocol"] === "menterelay.lab.v1") stats.labTickets++;
     socket.on("error", () => socket.destroy());
     const deny = () => socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     if (
@@ -50,6 +52,7 @@ export async function listenLocal(issuer: CryptoKey) {
           const desktop = active.get(grant.room);
           const attach = desktop && returns.get(desktop)?.admit(grant);
           if (!attach) return deny();
+          stats.returns++;
           return ws.handleUpgrade(req, socket, head, attach);
         }
         const scan = await verifyInvitation(policy, auth);
@@ -57,6 +60,7 @@ export async function listenLocal(issuer: CryptoKey) {
         const desktop = active.get(scan.room);
         const attach = desktop && invitations.get(desktop)?.claim(scan);
         if (!attach) return deny();
+        stats.scans++;
         return ws.handleUpgrade(req, socket, head, attach);
       }
       const pending = await admitDesktop(policy, auth);
@@ -75,7 +79,7 @@ export async function listenLocal(issuer: CryptoKey) {
           if (!binary || !Buffer.isBuffer(data)) return client.terminate();
           const room = invitations.get(client);
           if (room && active.get(pending.room) === client && client.readyState === WebSocket.OPEN) {
-            if ([8, 10, 11, 12, 14, 15].includes(data[0])) return returns.get(client)?.control(data);
+            if ([8, 10, 11, 12, 14, 15, 16].includes(data[0])) return returns.get(client)?.control(data);
             return room.control(data);
           }
           if (received) return client.terminate();
@@ -92,7 +96,7 @@ export async function listenLocal(issuer: CryptoKey) {
           if (client.readyState !== WebSocket.OPEN) return;
           const old = active.get(pending.room);
           active.set(pending.room, client);
-          returns.set(client, new Returns(client, pending.passId));
+          returns.set(client, new Returns(client, pending.passId, stats));
           if (old) returns.get(old)?.clear();
           invitations.set(client, new Invitations(client, pending.passId, pending.expiresMs));
           if (old) invitations.get(old)?.cancel();
@@ -107,6 +111,7 @@ export async function listenLocal(issuer: CryptoKey) {
   });
   return {
     origin,
+    stats,
     port: address.port,
     withdraw(passId: string) {
       withdrawn.add(passId);

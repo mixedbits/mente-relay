@@ -16,6 +16,50 @@ pub struct SavedPhone<'a> {
 pub struct Session {
     pub learner: u64,
     pub active: Option<[u8; 32]>,
+    pub link: Option<Link>,
+}
+
+pub struct Link {
+    id: [u8; 16],
+    handset: menterelay_lab::Channel,
+    computer: menterelay_lab::Channel,
+}
+
+impl Session {
+    fn authorized(&mut self, record: &Record) -> Result<&mut Link> {
+        if self.learner != record.learner || self.active != Some(record.signing) {
+            return Err("Inactive learner or phone".into());
+        }
+        self.link
+            .as_mut()
+            .ok_or_else(|| "No confirmed transport".into())
+    }
+
+    pub fn submit(
+        &mut self,
+        record: &Record,
+        phone: &mut Socket,
+        desktop: &mut Socket,
+        plain: &[u8],
+    ) -> Result<Vec<u8>> {
+        let link = self.authorized(record)?;
+        let sealed = link.handset.seal(plain)?;
+        let packet = relay_packet(phone, desktop, 16, &link.id, &sealed)?;
+        link.computer.open(&packet)
+    }
+
+    pub fn deliver(
+        &mut self,
+        record: &Record,
+        desktop: &mut Socket,
+        phone: &mut Socket,
+        plain: &[u8],
+    ) -> Result<Vec<u8>> {
+        let link = self.authorized(record)?;
+        let sealed = link.computer.seal(plain)?;
+        let packet = relay_packet(desktop, phone, 16, &link.id, &sealed)?;
+        link.handset.open(&packet)
+    }
 }
 
 impl SavedPhone<'_> {
@@ -100,6 +144,11 @@ impl SavedPhone<'_> {
         if handset.open(&relay_packet(ws, phone, accept, &id, &ack)?)? != id {
             return Err("Return refused".into());
         }
+        session.link = Some(Link {
+            id,
+            handset,
+            computer,
+        });
         session.active = Some(record.signing);
         Ok(true)
     }

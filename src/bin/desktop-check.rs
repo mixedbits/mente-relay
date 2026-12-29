@@ -76,7 +76,9 @@ fn run() -> menterelay_lab::Result<()> {
     }
     let mode_arg = std::env::args().nth(1);
     let handoff = mode_arg.as_deref() == Some("--handoff");
-    let returning = handoff || mode_arg.as_deref() == Some("--return");
+    let conflict = mode_arg.as_deref() == Some("--test-conflict");
+    let lesson = conflict || mode_arg.as_deref() == Some("--lesson");
+    let returning = lesson || handoff || mode_arg.as_deref() == Some("--return");
     let pairing = returning || mode_arg.as_deref() == Some("--pair");
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
@@ -107,6 +109,7 @@ fn run() -> menterelay_lab::Result<()> {
     let mut session = returning::Session {
         learner: LEARNER,
         active: None,
+        link: None,
     };
     // A socket is disposable. Keep both endpoint identities through failed handoffs.
     struct LivePhone<'a> {
@@ -290,6 +293,65 @@ fn run() -> menterelay_lab::Result<()> {
                 }
                 if !accepted {
                     return Err("Initial return refused".into());
+                }
+                if lesson {
+                    use menterelay_lab::exercise::{Exercise, QUESTION};
+                    let mut exercise = Exercise::default();
+                    let question = session.deliver(record, &mut ws, &mut reconnect, QUESTION)?;
+                    if question != QUESTION {
+                        return Err("Question mismatch".into());
+                    }
+                    println!("{}", std::str::from_utf8(&question)?);
+                    std::io::stdout().flush()?;
+                    let mut answer = String::new();
+                    stdin.by_ref().take(8).read_line(&mut answer)?;
+                    let request = format!("attempt-1:{}", answer.trim());
+                    let original = exercise.submit(&session.submit(
+                        record,
+                        &mut reconnect,
+                        &mut ws,
+                        request.as_bytes(),
+                    )?)?;
+                    // Cut the phone connection before any receipt is sent.
+                    drop(reconnect);
+                    session.link = None;
+                    println!("disconnected");
+                    let (mut retry, _) = connect(&saved.grant[..])?.map_err(|_| "Retry refused")?;
+                    if !saved.resume(
+                        &mut retry,
+                        &mut ws,
+                        &channel,
+                        record,
+                        &mut session,
+                        &mut stdin,
+                    )? {
+                        return Err("Retry failed".into());
+                    }
+                    if conflict {
+                        let changed =
+                            session.submit(record, &mut retry, &mut ws, b"attempt-1:41")?;
+                        if exercise.submit(&changed).is_ok() {
+                            return Err("Changed retry accepted".into());
+                        }
+                    }
+                    let receipt = exercise.submit(&session.submit(
+                        record,
+                        &mut retry,
+                        &mut ws,
+                        request.as_bytes(),
+                    )?)?;
+                    let recovered =
+                        session.deliver(record, &mut ws, &mut retry, receipt.as_bytes())?;
+                    if recovered != original.as_bytes() || exercise.grades != 1 {
+                        return Err("Receipt recovery failed".into());
+                    }
+                    match recovered.as_slice() {
+                        b"attempt-1: Correct" => println!("correct"),
+                        b"attempt-1: Try again" => println!("incorrect"),
+                        _ => return Err("Unexpected receipt".into()),
+                    }
+                    println!("grades {}", exercise.grades);
+                    return Ok(());
                 }
                 if handoff {
                     let (mut retry, _) = connect(&received)?.map_err(|_| "Retry refused")?;
