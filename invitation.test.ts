@@ -104,19 +104,36 @@ test(
     const other = await fixture(issuer.privateKey, lab.origin, now);
     await deny((await other.invitation()).auth);
     const notice = once(desktop, "message");
+    const cancelled = new Promise<number>((resolve) =>
+      desktop.on("message", (data) => {
+        if (Buffer.isBuffer(data) && data[0] === 7) resolve(data[0]);
+      }),
+    );
     const scans = [connect(current.auth), connect(current.auth)];
     const closed = scans.map((ws) => new Promise<void>((resolve) => ws.once("close", () => resolve())));
     const results = await Promise.allSettled(scans.map((ws) => once(ws, "open")));
     assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
     assert.equal((await notice)[0][0], 5);
     await Promise.all(closed);
+    assert.equal(await cancelled, 7);
     await deny(current.auth);
     const next = await invitation();
     await command(next.frame, 2);
+    const pending = once(desktop, "message");
     const scan = connect(next.auth);
     await once(scan, "message");
+    assert.equal((await pending)[0][0], 5);
     const ended = once(scan, "close");
-    scan.send("unexpected");
+    const frame = Buffer.concat([Buffer.from([6]), next.frame.subarray(1, 17), Buffer.from([1])]);
+    const stale = Buffer.from(frame);
+    stale[1] ^= 1;
+    const forwarded = once(desktop, "message");
+    scan.send(stale);
+    scan.send(frame);
+    assert.ok(frame.equals((await forwarded)[0]));
+    const interrupted = once(desktop, "message");
+    scan.send(frame); // Desktop must reply first.
+    assert.equal((await interrupted)[0][0], 7);
     await ended;
     await deny(next.auth);
     assert.equal(desktop.readyState, WebSocket.OPEN);

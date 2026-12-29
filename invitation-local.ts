@@ -12,6 +12,7 @@ export class Invitations {
     timer: ReturnType<typeof setTimeout>;
     phone?: WebSocket;
     claimed: boolean;
+    step: number;
   };
   // Retain only unexpired IDs, bounded even if the desktop loops.
   private registered = new Map<string, number>();
@@ -26,15 +27,43 @@ export class Invitations {
     desktop.once("close", () => this.cancel());
   }
 
-  cancel() {
+  cancel(notify = true) {
     const slot = this.slot;
     this.slot = undefined;
     if (!slot) return;
     clearTimeout(slot.timer);
+    if (notify && slot.phone && this.desktop.readyState === WebSocket.OPEN)
+      this.desktop.send(Buffer.concat([Buffer.from([7]), Buffer.from(slot.id, "hex")]));
     slot.phone?.terminate();
   }
 
+  private forward(sender: WebSocket, frame: Buffer) {
+    const slot = this.slot;
+    if (!slot?.phone) return;
+    if (frame.length < 17 || frame[0] !== 6) return this.cancel();
+    if (frame.toString("hex", 1, 17) !== slot.id) return;
+    const fromPhone = slot.step === 0 || slot.step === 2 || slot.step === 3;
+    const target = fromPhone ? this.desktop : slot.phone;
+    const size = frame.length - 17;
+    const valid = slot.step < 3 ? size > 0 && size <= 256 : size === (slot.step === 3 ? 144 : 388);
+    if (
+      !valid ||
+      sender !== (fromPhone ? slot.phone : this.desktop) ||
+      target.readyState !== WebSocket.OPEN ||
+      Date.now() >= slot.expiresMs
+    )
+      return this.cancel();
+    slot.step++;
+    target.send(frame);
+    if (slot.step === 5) {
+      clearTimeout(slot.timer);
+      this.slot = undefined;
+      slot.phone.close(1000);
+    }
+  }
+
   control(data: Buffer) {
+    if (data[0] === 6) return this.forward(this.desktop, data);
     if (data.length === 1 && data[0] === 4) {
       const reply = Buffer.alloc(9);
       reply[0] = 4;
@@ -42,7 +71,7 @@ export class Invitations {
       return this.desktop.send(reply);
     }
     if (data.length === 1 && data[0] === 3) {
-      this.cancel();
+      this.cancel(false);
       return this.desktop.send(data);
     }
     if (data.length !== 57 || data[0] !== 2 || this.slot) return this.desktop.terminate();
@@ -59,6 +88,7 @@ export class Invitations {
       fingerprint: data.toString("hex", 25),
       expiresMs,
       claimed: false,
+      step: 0,
       timer: setTimeout(() => this.cancel(), remaining),
     };
     this.desktop.send(Uint8Array.of(2));
@@ -89,7 +119,11 @@ export class Invitations {
       phone.once("close", () => {
         if (this.slot === slot) this.cancel();
       });
-      phone.on("message", () => phone.terminate());
+      phone.on("message", (data, binary) => {
+        if (this.slot !== slot) return;
+        if (!binary || !Buffer.isBuffer(data)) return this.cancel();
+        this.forward(phone, data);
+      });
       this.desktop.send(Buffer.concat([Buffer.from([5]), Buffer.from(slot.id, "hex")]));
       phone.send(Uint8Array.of(5));
     };

@@ -7,7 +7,7 @@ import { verifyInvitation, admitDesktop, deadlineMs, protocol, type Policy } fro
 
 export async function listenLocal(issuer: CryptoKey) {
   const server = createServer((_, res) => res.writeHead(404).end());
-  const ws = new WebSocketServer({ noServer: true, maxPayload: 64, perMessageDeflate: false });
+  const ws = new WebSocketServer({ noServer: true, maxPayload: 405, perMessageDeflate: false });
   const withdrawn = new Set<string>();
   const passes = new Map<WebSocket, string>();
   const invitations = new WeakMap<WebSocket, Invitations>();

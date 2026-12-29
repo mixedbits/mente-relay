@@ -43,7 +43,7 @@ This step does not authorize a learner or implement phone admission. The hosted 
 
 ## Phone admission v1
 
-**Local scope (MR05).** Only invitation issuance and pending scans run on loopback. Returning grants remain a contract. MR06 adds learner approval. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
+**Local scope (MR06).** Loopback supports a simulated scan, desktop approval and encrypted delivery of a signed grant. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
 
 ### Envelope
 
@@ -75,7 +75,7 @@ The child body is bytes 162–307. The desktop signs the role label, one zero by
 
 - The desktop registers one open invitation with the room. The in-app QR contains the signed envelope, 32-byte desktop channel public key and a fresh 32-byte pairing secret. Only the envelope goes to the relay. Verify the channel key digest against the invitation before using it. Do not log the QR, use a URL or upload it to an image service.
 - The room claims the invitation once before forwarding. The desktop independently allows a single handshake. Concurrent competing claims cancel the invitation. Expiry, cancellation, a failed handshake, a learner switch or a restart requires a new invitation. No previous connection is displaced.
-- Use the shared Rust pairing channel with empty handshake payloads. Bind the room, role, origin, version and invitation ID to the session. Confirm both phone keys inside the protected session. The desktop shell requires local confirmation for the displayed learner. The exact confirmation UI and transcript binding require review in MR06 before enabling pairing.
+- Use the shared Rust pairing channel with empty handshake payloads. Bind the room, role, origin, version and invitation ID to the session. Confirm both phone keys inside the protected session. The desktop shell requires local confirmation for the displayed learner. See the [local pairing flow](#local-pairing-mr06) for the simulator confirmation and transcript binding.
 - Save both phone keys and learner together before issuing a returning grant over the protected channel. Publish only the allowed signing key to the room. A missing grant requires a new pairing. Make incomplete records removable.
 
 ### Return and handoff
@@ -117,7 +117,7 @@ The v1 desktop challenge and acceptance stay unchanged. After acceptance, each c
 
 Malformed controls and overlapping registrations terminate the desktop socket. The local room requires the same parent pass as the current desktop. Renewal across parents is future work. The scan uses the v1 envelope on a separate upgrade. Verify signatures and time before looking up the room. Consume the matching registration synchronously before upgrade. Refuse invalid or unmatched scans with HTTP 403. A competing valid scan cancels the pending socket. A disconnect, expiry, replacement, withdrawal or unexpected scanner message ends pending access. The desktop must discard outstanding invitations on reconnect. The local registry is scoped to a proven socket and cannot protect against a compromised desktop.
 
-Protocol self-review covered time skew, concurrent scans and stale registration. The relay supplies wall time and the desktop separately limits elapsed time. Implementation self-review checked the upgrade order, single-use state and cleanup against the signed scan and replay tests. The synthetic scanner receives the envelope in process. No QR, handshake, established phone session or learner record exists on this path yet. MR06 must signal interrupted pairing to the desktop before enabling approval. Independent review remains necessary before rollout.
+Protocol self-review covered time skew, concurrent scans and stale registration. The relay supplies wall time and the desktop separately limits elapsed time. Implementation self-review checked the upgrade order, single-use state and cleanup against the signed scan and replay tests. The synthetic scanner receives the envelope in process. MR06 extends that flow with interruption notices and encrypted pairing. Independent review remains necessary before rollout.
 
 ### Local pairing (MR06)
 
@@ -126,3 +126,6 @@ After notice 5, send binary opcode 6, the 16-byte invitation ID and one opaque p
 The simulated scan transfers the channel public key, invitation envelope and fresh 32-byte secret in process. Check the channel digest before connecting. The shared Rust endpoint binds origin, room, role direction and invitation ID through the existing pairing handshake. Capture its final handshake hash on both endpoints. The phone sends its static channel public key, Ed25519 public key and signature over ASCII `menterelay/v1/pair`, zero, the handshake hash and both keys in order. The desktop checks the static against the actual handshake peer and verifies the signature before prompting.
 
 Protocol self-review. The local desktop must confirm the displayed synthetic learner within 30 seconds and before invitation expiry. Match the current learner again at approval. Store both verified keys and learner together before signing a role 3 grant. Only deliver the grant inside this channel. A refusal, stale prompt or learner switch gives no grant. An interrupted delivery can leave a removable desktop record. The loopback process discards all records on exit. Confirmation is a local decision, never a field on a relay frame. Native UI, durable storage and independent review remain required.
+
+
+Implementation self-review checked scan binding, message order, cancellation before approval, the local decision deadline and the signed grant round trip. Tests cover a wrong transcript, unexpected peer, changed signature, stale frame, concurrent scans and a learner mismatch. The interactive harness uses a single synthetic learner. Switching learners is a Rust state test. A live session replacement test requires MR08.

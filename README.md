@@ -31,10 +31,13 @@ Use Node.js 24, npm and current stable Rust with Cargo. From the repository root
 ```sh
 npm ci
 npm run admission
+npm run pair
 npm run demo
 npm run demo -- --answer=40
 npm run demo -- --drop-receipt
 ```
+
+**Pair a simulated phone.** Run `npm run pair` and type `approve` within 30 seconds for Demo learner. Any other answer declines. The phone verifies a signed grant delivered over the encrypted channel. Both devices run in one Rust process with separate loopback sockets. The simulated scan stays in memory. Closing the command discards the pairing.
 
 **Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. The desktop registers a short-lived signed invitation. A second loopback socket simulates a scan. The desktop cancels it and the client checks that replay is denied. No real device or cloud account is needed.
 
@@ -46,4 +49,4 @@ Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the discon
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The signed desktop and one-use scan checks run separately from the lesson demo. Hosted admission, phone pairing, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. Signed admission and pairing run separately from the lesson demo. Returning phone admission, hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
