@@ -1,0 +1,21 @@
+{
+  "name": "mente-relay-local",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "demo": "cargo build --locked --quiet && node lab.ts",
+    "test": "cargo test --locked && tsc --noEmit && node --test room.test.ts secrets.test.ts && npm run demo -- --drop-receipt",
+    "check:secrets": "node check-secrets.ts"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3"
+  }
+}
