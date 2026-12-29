@@ -7,10 +7,11 @@
   },
   "scripts": {
     "demo": "cargo build --locked --quiet && node lab.ts",
-    "test": "cargo test --locked && tsc --noEmit && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse",
+    "test": "cargo test --locked && tsc --noEmit && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse && node admission-demo.ts --test-return",
     "check:secrets": "node check-secrets.ts",
     "admission": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts",
-    "pair": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --pair"
+    "pair": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --pair",
+    "return": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --return"
   },
   "dependencies": {
     "ws": "^8.23.4"

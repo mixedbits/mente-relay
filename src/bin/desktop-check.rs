@@ -9,6 +9,9 @@ use std::{
 use tungstenite::{Message, client::IntoClientRequest};
 use zeroize::Zeroizing;
 
+#[path = "desktop-check/returning.rs"]
+mod returning;
+
 type Socket = tungstenite::WebSocket<TcpStream>;
 
 fn relay(
@@ -17,12 +20,21 @@ fn relay(
     id: &[u8; 16],
     packet: &[u8],
 ) -> menterelay_lab::Result<Vec<u8>> {
-    let frame = [&[6u8][..], id, packet].concat();
+    relay_packet(from, to, 6, id, packet)
+}
+fn relay_packet(
+    from: &mut Socket,
+    to: &mut Socket,
+    opcode: u8,
+    id: &[u8; 16],
+    packet: &[u8],
+) -> menterelay_lab::Result<Vec<u8>> {
+    let frame = [&[opcode][..], id, packet].concat();
     from.send(Message::Binary(frame.into()))?;
     let Message::Binary(received) = to.read()? else {
         return Err("Interrupted".into());
     };
-    if received.len() < 18 || received[0] != 6 || received[1..17] != *id {
+    if received.len() < 18 || received[0] != opcode || received[1..17] != *id {
         return Err("Pairing cancelled".into());
     }
     Ok(received[17..].to_vec())
@@ -43,7 +55,9 @@ fn run() -> menterelay_lab::Result<()> {
     for _ in 0..2 {
         stdin.by_ref().take(512).read_line(&mut input)?;
     }
-    let pairing = std::env::args().nth(1).as_deref() == Some("--pair");
+    let mode_arg = std::env::args().nth(1);
+    let returning = mode_arg.as_deref() == Some("--return");
+    let pairing = returning || mode_arg.as_deref() == Some("--pair");
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
     let token = lines.next().ok_or("Missing pass")?;
@@ -90,10 +104,10 @@ fn run() -> menterelay_lab::Result<()> {
     getrandom::fill(&mut *secret)?;
     invite.check_channel(&channel.public)?;
     let envelope = Zeroizing::new(invite.envelope);
-    let scan = || -> menterelay_lab::Result<_> {
+    let connect = |credential: &[u8]| -> menterelay_lab::Result<_> {
         use std::fmt::Write;
         let mut auth = Zeroizing::new(String::from("Bearer "));
-        for byte in envelope.iter() {
+        for byte in credential {
             write!(auth, "{byte:02x}")?;
         }
         let mut request = format!("ws://127.0.0.1:{port}").into_client_request()?;
@@ -105,7 +119,7 @@ fn run() -> menterelay_lab::Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(4)))?;
         Ok(tungstenite::client(request, stream))
     };
-    let (mut phone, _) = scan()?.map_err(|_| "Scan refused")?;
+    let (mut phone, _) = connect(&envelope[..])?.map_err(|_| "Scan refused")?;
     if phone.read()? != Message::Binary(vec![5].into()) {
         return Err("Expected pending scan".into());
     }
@@ -192,6 +206,28 @@ fn run() -> menterelay_lab::Result<()> {
         .concat();
         key.verifying_key()
             .verify_strict(&signed, &Signature::from_slice(&received[308..])?)?;
+        if returning {
+            drop(phone);
+            ws.send(Message::Binary(
+                [&[8u8][..], &record.signing].concat().into(),
+            ))?;
+            if ws.read()? != Message::Binary(vec![8].into()) {
+                return Err("Registration failed".into());
+            }
+            // The verified grant above and the original pairing identity stay on the phone.
+            let saved = returning::SavedPhone {
+                device: &mobile,
+                signing: &signing,
+                grant: received.as_slice().try_into()?,
+                desktop: channel.public,
+                origin: &origin,
+                room,
+            };
+            let (mut reconnect, _) = connect(&received)?.map_err(|_| "Return refused")?;
+            saved.resume(&mut reconnect, &mut ws, &channel, record, LEARNER)?;
+            println!("returned");
+            return Ok(());
+        }
         println!("paired");
         return Ok(());
     }
@@ -199,7 +235,7 @@ fn run() -> menterelay_lab::Result<()> {
     if ws.read()? != Message::Binary(vec![3].into()) {
         return Err("Cancellation failed".into());
     }
-    match scan()? {
+    match connect(&envelope[..])? {
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
             if response.status() == 403 => {}
         _ => return Err("Expected replay denial".into()),

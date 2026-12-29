@@ -43,7 +43,7 @@ This step does not authorize a learner or implement phone admission. The hosted 
 
 ## Phone admission v1
 
-**Local scope (MR06).** Loopback supports a simulated scan, desktop approval and encrypted delivery of a signed grant. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
+**Local scope (MR07).** Loopback supports a simulated scan, desktop approval, encrypted delivery of a signed grant and one return. Session handoff follows in MR08. The loopback ticket format stays separate.
 
 ### Envelope
 
@@ -129,3 +129,21 @@ Protocol self-review. The local desktop must confirm the displayed synthetic lea
 
 
 Implementation self-review checked scan binding, message order, cancellation before approval, the local decision deadline and the signed grant round trip. Tests cover a wrong transcript, unexpected peer, changed signature, stale frame, concurrent scans and a learner mismatch. The interactive harness uses a single synthetic learner. Switching learners is a Rust state test. A live session replacement test requires MR08.
+
+### Local return (MR07)
+
+The proven desktop sends byte 8 plus the approved 32-byte phone signing key. Byte 8 alone removes it. The room acknowledges with 8 and refuses a different key with 0 until removal. This adapter supports one allowed phone per desktop and requires the current service pass. Clear registration on desktop disconnect. Removal ends that phone's sessions.
+
+The phone checks its saved grant, opens a fresh socket with the role 3 envelope and answers the [return challenge](#return-and-handoff). Verify the issuer and desktop signatures before room lookup. Require the registered signing key before issuing a challenge. Only after proof may the room offer a pending channel. All controls are binary.
+
+| Direction | Message |
+| --- | --- |
+| Room to phone and desktop | 9 plus a fresh 16-byte channel ID. Append the proven 32-byte signing key for the desktop only |
+| Phone, desktop, phone via room | 10 plus channel ID and one opaque packet. Two resume handshake packets (1–256 bytes each) then a sealed ID and signing key (64 bytes including tag) |
+| Desktop to phone via room | 11 plus channel ID and sealed ID (32 bytes including tag) after learner and device confirmation |
+| Room to desktop | 12 plus channel ID if the pending channel ends before acceptance |
+
+Protocol self-review. Recheck authorization after asynchronous proof and before promotion. The desktop checks the recorded channel key during Noise IK and verifies the first authenticated phone message against the offered channel, registered key and current learner. The phone verifies the sealed acknowledgement. Refuse stale messages, timeouts and competing candidates without changing an established session. The local adapter accepts no lesson frames yet. Session replacement belongs to MR08.
+
+
+Implementation self-review. The adapter bounds outstanding proof attempts to four per desktop and permits one pending return. A live session blocks all contenders. Tests exercise expiry during proof, repeated and invalid replies, the 15-second confirmation deadline, registration removal and a live phone surviving competing returns. The Rust check retains the verified grant in memory and uses a new socket and channel. This is local verification only. Production transport and credential storage still require independent review.
