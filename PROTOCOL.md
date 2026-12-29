@@ -147,3 +147,11 @@ Protocol self-review. Recheck authorization after asynchronous proof and before 
 
 
 Implementation self-review. The adapter bounds outstanding proof attempts to four per desktop and permits one pending return. A live session blocks all contenders. Tests exercise expiry during proof, repeated and invalid replies, the 15-second confirmation deadline, registration removal and a live phone surviving competing returns. The Rust check retains the verified grant in memory and uses a new socket and channel. This is local verification only. Production transport and credential storage still require independent review.
+
+### Local session handoff (MR08)
+
+The MR07 exchange still applies to a first connection and same-key reconnect. A new proven socket may now wait alongside the active one. Byte 15 plus a second 32-byte signing key from the proven desktop adds an approved phone without replacing the first. Reply 15 on success or 0 at capacity. The local limit is two records, one pending channel and one active channel. Byte 8 alone still clears all registrations.
+
+For a different key while a phone is active, substitute offer opcode 13 for 9 on both sockets. Keep the 15-second deadline. Only proceed on explicit phone takeover intent. Append byte 1 to the ID and signing key **inside** the sealed phone confirmation (65 bytes including tag). The desktop compares the offered key with its own current record, verifies the channel and intent and requires a separate local approval for the displayed learner. Send opcode 14 instead of 11 with the sealed acknowledgement. A normal return cannot authorize takeover. On refusal send 12 and the pending ID from the desktop. The room cancels just that candidate and acknowledges with 12 and the ID.
+
+Protocol self-review. Select the required approval when offering the channel and never downgrade a pending takeover. Ignore stale channel IDs. A failed proof, cancelled handshake, missing approval or deadline leaves the old connection untouched. Only after the correct final desktop frame may the room promote the new socket and close the previous one with 4004. Invalidate competing outstanding proofs on promotion. A displaced phone waits for user action. A refusal or late close must never erase device credentials. No lesson traffic or hosted listener is enabled.
