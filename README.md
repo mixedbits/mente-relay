@@ -36,7 +36,7 @@ npm run demo -- --answer=40
 npm run demo -- --drop-receipt
 ```
 
-**Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. Success prints “Desktop admitted.” No real invitation or cloud account is needed.
+**Desktop admission.** `npm run admission` starts a local verifier with a disposable test issuer. A separate Rust client generates a device key, obtains a signed pass and proves ownership over a WebSocket. The desktop registers a short-lived signed invitation. A second loopback socket simulates a scan. The desktop cancels it and the client checks that replay is denied. No real device or cloud account is needed.
 
 **Lesson flow.** The sample asks **What is 6 × 7?** The default answer is 42. Pass a one-to-three-digit answer to change it. The disconnect option closes both sockets after grading and before sending the receipt. The simulated phone reconnects with a fresh channel and repeats the same attempt. Look for **Desktop grading runs: 1**. Combine both options to retry an incorrect answer.
 
@@ -46,4 +46,4 @@ Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the discon
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The signed desktop check runs locally. Hosted admission, phone pairing, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The signed desktop and one-use scan checks run separately from the lesson demo. Hosted admission, phone pairing, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

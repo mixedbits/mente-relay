@@ -24,7 +24,7 @@ This is the first invite-only connection step. It is separate from the lab ticke
 2. **Edge check.** Verify the pass against a pinned Ed25519 issuer public key before looking up a room. Check audience, lifetime and withdrawal. Reject all failures uniformly. Compute the room as SHA-256 of the 32-byte desktop signing public key. An allowed pass alone does not establish ownership.
 3. **Room to desktop.** Send a fresh random 32-byte challenge as a binary message. It belongs to this connection only. The desktop checks the pass body against its configured origin and own public key before signing.
 4. **Desktop to room.** The first response must be one binary Ed25519 signature (64 bytes). Consume the challenge on the first attempt. Verify within 10 seconds, then recheck the deadline, socket, pass expiry and withdrawal before replacing any connection. A late close from the replaced socket cannot evict its successor.
-5. **Local verification only.** The loopback adapter sends byte 1 after acceptance and the Rust smoke-test client closes. A replacement closes the previous connection with code 4001. The local adapter closes expired passes with 4002 and withdrawn passes with 4003. Withdrawal lasts until the local verifier exits. No lessons or phone traffic are enabled on this route.
+5. **Local verification only.** The loopback adapter sends byte 1 after acceptance and the Rust smoke-test client can request an invitation. A replacement closes the previous connection with code 4001. The local adapter closes expired passes with 4002 and withdrawn passes with 4003. Withdrawal lasts until the local verifier exits. Pending scans use separate sockets. No lesson traffic is enabled on this route.
 
 | Offset | Bytes | Pass field |
 | ---: | ---: | --- |
@@ -43,7 +43,7 @@ This step does not authorize a learner or implement phone admission. The hosted 
 
 ## Phone admission v1
 
-**Contract only (MR04).** No phone listener is enabled. MR05 implements invitation issuance and checks. MR06 adds learner approval. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
+**Local scope (MR05).** Only invitation issuance and pending scans run on loopback. Returning grants remain a contract. MR06 adds learner approval. MR07 and MR08 handle returning phones and handoff. The loopback ticket format stays separate.
 
 ### Envelope
 
@@ -102,3 +102,19 @@ After proof, the room offers a pending channel to the desktop for up to 15 secon
 MR04 contract walkthrough, before implementation. Traced parent expiry during renewal, simultaneous scans, a replacement that never confirms, and a refusal after a learner switch. The contract now bounds child lifetime, consumes competing invitations, preserves the live connection until approval and keeps local keys on relay refusal. A reconnect after all valid passes expire deliberately requires pairing again. This is a design self-review. Separate implementation review and platform testing remain required before pilot access.
 
 MR04 fixture implementation review. Checked the [unsigned bodies](fixtures/phone-v1.txt) against offsets relative to byte 162 and traced the [case table](fixtures/phone-cases.txt) through the [Rust](tests/phone_layout.rs) and [TypeScript](phone-layout.test.ts) tests. Each row selects a body, expected role and verifier time, then optionally replaces one byte at a decimal body offset. Both tests use synthetic endpoint keys for the binding check. The relay never receives the QR channel key. These tests exercise layout and time boundaries only. Signature verification, concurrent claims and transport behavior still need implementation and review.
+
+
+### Local invitation controls (MR05)
+
+The v1 desktop challenge and acceptance stay unchanged. After acceptance, each control is one binary message with a one-byte opcode. Integers are unsigned big-endian. Only the proven desktop can register or cancel.
+
+| Sender | Bytes | Reply |
+| --- | --- | --- |
+| Desktop | 4 | 4 followed by relay Unix seconds (8 bytes) |
+| Desktop | 2, invitation ID (16), exclusive expiry (8), SHA-256 of the complete signed envelope (32) | 2 for registered, 0 for a repeated ID or 128 unexpired registrations on this socket |
+| Desktop | 3 | Cancel any pending scan and reply 3 |
+| Room | 5 followed by invitation ID (16) to desktop, 5 alone to scanner | Pending only. No pairing approval or lesson access |
+
+Malformed controls and overlapping registrations terminate the desktop socket. The local room requires the same parent pass as the current desktop. Renewal across parents is future work. The scan uses the v1 envelope on a separate upgrade. Verify signatures and time before looking up the room. Consume the matching registration synchronously before upgrade. Refuse invalid or unmatched scans with HTTP 403. A competing valid scan cancels the pending socket. A disconnect, expiry, replacement, withdrawal or unexpected scanner message ends pending access. The desktop must discard outstanding invitations on reconnect. The local registry is scoped to a proven socket and cannot protect against a compromised desktop.
+
+Protocol self-review covered time skew, concurrent scans and stale registration. The relay supplies wall time and the desktop separately limits elapsed time. Implementation self-review checked the upgrade order, single-use state and cleanup against the signed scan and replay tests. The synthetic scanner receives the envelope in process. No QR, handshake, established phone session or learner record exists on this path yet. MR06 must signal interrupted pairing to the desktop before enabling approval. Independent review remains necessary before rollout.
