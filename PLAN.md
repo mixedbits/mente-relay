@@ -2,7 +2,7 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR07](#mr07) — admit a returning phone. The signed pairing flow and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
+**Next ticket** · [MR08](#mr08) — reconnect and handle approved takeover. The signed pairing flow and encrypted lesson demo currently run separately. **MR09** is the first combined local test. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
@@ -22,21 +22,21 @@
 | MR04 · Phone admission contract | [Implementation](https://github.com/mixedbits/mente-relay/commit/7202a734d43127af06f1798f7310a3a086878eeb) · `npm test` checks [shared cases](fixtures/phone-cases.txt) in both languages | [Contract and review](PROTOCOL.md#phone-admission-v1) only. No live phone admission |
 | MR05 · Signed one-use invitations | [Implementation](https://github.com/mixedbits/mente-relay/commit/a5e068c317854e47c2f4648463a5746627911749) · `npm run admission` claims, cancels and rejects replay. `npm test` covers competing scans and expiry | Loopback pending scans only. Test preservation of a live phone in MR08 when sessions exist |
 | MR06 · Local pairing and approval | [Implementation](https://github.com/mixedbits/mente-relay/commit/6020109ad56af3ce28009fa35d3523ea337bf478) · `npm run pair` prompts for approval. `npm test` covers approval, refusal, timeout and learner mismatch | Simulated scan, one synthetic learner, in-memory record. No native UI or persistent grant |
+| MR07 · Returning phone admission | [Implementation](https://github.com/mixedbits/mente-relay/commit/7a5a0780300073555718505beef06061c8c61c5f) · `npm run return` pairs once and reconnects. `npm test` checks replay, timeouts, removal and competing attempts | In-memory grant and one phone. A live session refuses contenders. Lesson delivery remains separate |
 
 ## A. One authenticated local lesson
 
-### MR07
+### MR08
 
-**Ready · Admit a returning phone.** Requires MR06. Start with [return and handoff](PROTOCOL.md#return-and-handoff). Keep the simulated devices alive after pairing.
+**Ready · Handle reconnect and takeover.** Requires MR07. Start with [local return](PROTOCOL.md#local-return-mr07) and the [room adapter](return-local.ts).
 
-- [ ] Have the proven desktop publish the allowed signing key to its room. Verify the returning grant before room lookup.
-- [ ] Require a fresh single-use proof within ten seconds. Reject removed, expired, mismatched and replayed credentials.
-- [ ] Resume the encrypted channel. Require desktop confirmation of the paired keys and current learner before allowing any lesson data.
-- [ ] Test the successful return, failed proof and timeout. Preserve existing connections and local keys on failure. Leave takeover to MR08.
+- [ ] Let the same verified phone replace its own interrupted connection after encrypted desktop confirmation.
+- [ ] Require explicit takeover and desktop approval before replacing a different phone. Keep the original session on refusal, timeout or failed confirmation.
+- [ ] Ignore late messages and closes from replaced sockets. Preserve phone keys on relay refusal.
+- [ ] Test competing clients, interrupted replacement and successful handoff on loopback. Keep lesson delivery separate until MR09.
 
 | ID | Depends on | Work and acceptance check |
 | --- | --- | --- |
-| MR08 | MR07 | **Handle reconnect and takeover.** Reconnect the same phone, replace a different phone only after explicit approval, and ignore late frames from old sockets. A relay rejection must never erase device keys. Test two competing clients. |
 | MR09 | MR01, MR08 | **Join admission to the lesson path.** Add a single `npm run lesson` command. Pair, answer, drop the receipt, reconnect and obtain the original grade. Assert one grading run, zero lab tickets and no plaintext lesson data in relay logs. Keep the original demo as a regression check. |
 
 ## B. Relay ready for a hosted test
