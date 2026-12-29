@@ -129,3 +129,18 @@ Protocol self-review. The local desktop must confirm the displayed synthetic lea
 
 
 Implementation self-review checked scan binding, message order, cancellation before approval, the local decision deadline and the signed grant round trip. Tests cover a wrong transcript, unexpected peer, changed signature, stale frame, concurrent scans and a learner mismatch. The interactive harness uses a single synthetic learner. Switching learners is a Rust state test. A live session replacement test requires MR08.
+
+### Local return (MR07)
+
+The proven desktop sends byte 8 plus the approved 32-byte phone signing key. Byte 8 alone removes it. The room acknowledges with 8. This adapter supports one allowed phone per desktop and requires the current service pass. Clear registration on desktop disconnect. Removal ends that phone's sessions.
+
+The phone checks its saved grant, opens a fresh socket with the role 3 envelope and answers the [return challenge](#return-and-handoff). Verify the issuer and desktop signatures before room lookup. Require the registered signing key before issuing a challenge. Only after proof may the room offer a pending channel. All controls are binary.
+
+| Direction | Message |
+| --- | --- |
+| Room to phone and desktop | 9 plus a fresh 16-byte channel ID. Append the proven 32-byte signing key for the desktop only |
+| Phone, desktop, phone via room | 10 plus channel ID and one opaque packet. Two resume handshake packets (1–256 bytes each) then a sealed ID and signing key (64 bytes including tag) |
+| Desktop to phone via room | 11 plus channel ID and sealed ID (32 bytes including tag) after learner and device confirmation |
+| Room to desktop | 12 plus channel ID if the pending channel ends before acceptance |
+
+Protocol self-review. Recheck authorization after asynchronous proof and before promotion. The desktop checks the recorded channel key during Noise IK and verifies the first authenticated phone message against the offered channel, registered key and current learner. The phone verifies the sealed acknowledgement. Refuse stale messages, timeouts and competing candidates without changing an established session. The local adapter accepts no lesson frames yet. Session replacement belongs to MR08.
