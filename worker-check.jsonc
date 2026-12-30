@@ -1,0 +1,6 @@
+{
+  // Local test harness only. There are no deployed bindings.
+  "name": "menterelay-check",
+  "main": "worker-check.ts",
+  "compatibility_date": "2026-12-01"
+}

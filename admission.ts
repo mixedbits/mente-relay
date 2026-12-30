@@ -173,3 +173,17 @@ export async function verifyGrant(policy: Policy, authorization: string) {
     },
   };
 }
+
+// The edge authenticates the route only. The room owns the socket challenge.
+export async function verifiedRoom(policy: Policy, authorization: string): Promise<string | null> {
+  if (authorization.length === 331) {
+    const parent = await verifyParent(policy, authorization);
+    return parent?.valid() ? parent.room : null;
+  }
+  if (authorization.length !== 751) return null;
+  const offset = "Bearer ".length + 163 * 2;
+  const role = authorization.slice(offset, offset + 2);
+  if (role !== "02" && role !== "03") return null;
+  const child = await verifyChild(policy, authorization, role === "02" ? 2 : 3);
+  return child?.valid() ? child.room : null;
+}

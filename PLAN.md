@@ -2,7 +2,7 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR10](#mr10) — validate admission at the Worker entry point. Run `npm run lesson` to try the authenticated local flow. **MR27** is the invite-only release decision.
+**Next ticket** · [MR11](#mr11) — run a lesson through a local Durable Object. Run `npm run lesson` to try the authenticated local flow. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
@@ -25,6 +25,7 @@
 | MR07 · Returning phone admission | [Implementation](https://github.com/mixedbits/mente-relay/commit/7a5a0780300073555718505beef06061c8c61c5f) · `npm run return` pairs once and reconnects. `npm test` checks replay, timeouts, removal and competing attempts | In-memory grant and one phone. A live session refuses contenders. Lesson delivery remains separate |
 | MR08 · Reconnect and handoff | [Implementation](https://github.com/mixedbits/mente-relay/commit/b42475caadf64efb5017003ac9a4b9126d2ec108) · `npm run handoff` exercises two phones. `npm test` checks interruption, refusal, timeout, late events and replacement | Two simulated phones and one learner. Keys stay in memory for the run |
 | MR09 · Authenticated lesson | [Implementation](https://github.com/mixedbits/mente-relay/commit/e066c5dfce3d5b7b85bb54c365dec2529d9c8aa9) · `npm run lesson` pairs, grades once and recovers the receipt. `npm test` checks changed retries and aggregate output | Loopback, synthetic devices and one in-memory receipt. No hosted relay |
+| MR10 · Worker admission | [Implementation](https://github.com/mixedbits/mente-relay/commit/c7586ee954f623add828437f01278b47afec599f) · `npm run test:worker` checks all three roles and zero lookups on admission refusal | Local workerd and counting room substitute |
 
 ## A. One authenticated local lesson
 
@@ -34,18 +35,17 @@
 
 Build and test locally until MR23. Keep the admission logic portable. Never deploy the Node test issuer or disposable ticket adapter.
 
-### MR10
+### MR11
 
-**Ready · Worker entry point.** Requires MR04. Start with [admission checks](admission.ts) and the [wire protocol](PROTOCOL.md). Use a local runtime and synthetic issuer.
+**Ready · One room per desktop.** Requires MR09 and MR10. Use local workerd with a synthetic issuer and keep the Worker entry point independent of the Node adapter.
 
-- [ ] Validate the WebSocket upgrade, origin and subprotocol before routing. Reject the lab protocol and ambiguous authorization headers.
-- [ ] Check the signed role, issuer, audience, validity and withdrawal status. Derive the room from the verified desktop key.
-- [ ] Instrument a test room lookup counter. Assert zero lookups for every rejected request and the expected room for each valid role.
-- [ ] Keep routing independent of the Node loopback adapter. Leave live room state and hibernation to MR11.
+- [ ] Bind a hibernating Durable Object by verified desktop identity. Prove socket ownership before activation.
+- [ ] Restore live routing metadata after wake and enforce deadlines on silent pending sockets.
+- [ ] Route pairing, return and encrypted packets. Exercise interrupted sessions and stale connections.
+- [ ] Repeat MR09 through the local runtime and verify one grading run and zero lab tickets.
 
 | ID | Depends on | Work and acceptance check |
 | --- | --- | --- |
-| MR11 | MR09, MR10 | **One room per desktop.** Port the proven socket lifecycle to a hibernating Durable Object. Restore live socket metadata after wake, close silent pending sockets and repeat MR09 through the local Worker runtime. |
 | MR12 | MR11 | **Bound traffic.** Enforce message, byte, connection and pending-handshake limits. Retain budgets across reconnects and desktop replacement. Test a slow receiver, a large figure and foreground answers competing for bandwidth. |
 | MR13 | MR11 | **Revoke and reset.** Revoke one phone, retire a room, replace a service pass and withdraw an old issuer. Verify stale devices cannot resume and unrelated desktops stay online. |
 | MR14 | MR12, MR13 | **Operational controls.** Test blocking new admissions and stopping active and sleeping rooms separately. Validate log redaction and aggregate-only metrics. Document recovery, rollback and retry limits. |
