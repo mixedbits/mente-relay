@@ -45,7 +45,7 @@ export function proofInput(body: Uint8Array, nonce: Uint8Array) {
   return new Uint8Array([...proofLabel, ...body, ...nonce]);
 }
 
-async function verifyParent(policy: Policy, authorization: string) {
+export async function verifyParent(policy: Policy, authorization: string) {
   const parsed = parseDesktopPass(authorization);
   if (!parsed) return null;
   const { issued, expires, passId, body, signature, raw } = parsed;
@@ -92,9 +92,9 @@ export const invitationLabel = utf8.encode("menterelay/v1/invitation\0");
 
 // Only the signed envelope travels through the relay. The phone checks the QR channel binding.
 export const grantLabel = utf8.encode("menterelay/v1/phone-pass\0");
-const phoneProofLabel = utf8.encode("menterelay/v1/phone-proof\0");
+export const phoneProofLabel = utf8.encode("menterelay/v1/phone-proof\0");
 
-async function verifyChild(policy: Policy, authorization: string, role: 2 | 3) {
+export async function verifyChild(policy: Policy, authorization: string, role: 2 | 3) {
   if (authorization.length !== 751 || !/^Bearer [0-9a-f]{744}$/.test(authorization)) return null;
   const parent = await verifyParent(policy, authorization.slice(0, 331));
   if (!parent) return null;

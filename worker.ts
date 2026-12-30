@@ -42,7 +42,7 @@ function upgrade(request: Request, origin: string) {
 // Only cache the public verification key. Read withdrawals on each request.
 let pinned: { hex: string; key: CryptoKey } | undefined;
 
-async function policyFor(env: Bindings): Promise<Policy> {
+export async function policyFor(env: Bindings): Promise<Policy> {
   const key = env.ISSUER_PUBLIC_KEY;
   if (
     typeof key !== "string" ||

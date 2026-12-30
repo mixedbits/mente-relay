@@ -1,0 +1,400 @@
+import {
+  deadlineMs,
+  hex,
+  phoneProofLabel,
+  proofInput,
+  protocol,
+  verifyChild,
+  verifyParent,
+} from "./admission.ts";
+import { policyFor, type Bindings } from "./worker.ts";
+
+// Only the hibernation API surface used by this adapter.
+export interface Peer {
+  readyState: number;
+  send(bytes: Uint8Array): void;
+  close(code: number): void;
+  serializeAttachment(value: Attachment | null): void;
+  deserializeAttachment(): Attachment | null;
+}
+declare const WebSocketPair: new () => { 0: Peer; 1: Peer };
+export interface RoomState {
+  acceptWebSocket(socket: Peer): void;
+  getWebSockets(): Peer[];
+  blockConcurrencyWhile<T>(operation: () => Promise<T>): Promise<T>;
+  storage: {
+    getAlarm(): Promise<number | null>;
+    setAlarm(at: number): Promise<void>;
+    deleteAlarm(): Promise<void>;
+  };
+}
+
+type Base = { pass: string; expires: number; owner: string };
+type Desktop = Base & {
+  kind: "desktop";
+  keys: string[];
+  used: [string, number][];
+  invite?: { id: string; fingerprint: string; expires: number };
+};
+type Proof = Base & {
+  kind: "proof";
+  phone: boolean;
+  key: Uint8Array<ArrayBuffer>;
+  input: Uint8Array<ArrayBuffer>;
+  until: number;
+};
+type Scan = Base & { kind: "scan"; id: string; step: number };
+type Phone = Base & {
+  kind: "pending" | "active";
+  id: string;
+  key: string;
+  step: number;
+  takeover: boolean;
+  until: number;
+};
+type Attachment = Desktop | Proof | Scan | Phone;
+type Entry = { socket: Peer; state: Attachment };
+const random = (size: number) => crypto.getRandomValues(new Uint8Array(size));
+const decode = (s: string) => Uint8Array.from(s.match(/../g)!, (h) => parseInt(h, 16));
+const packet = (op: number, id: string) => new Uint8Array([op, ...decode(id)]);
+const deny = () => new Response(null, { status: 403 });
+
+export class RelayRoom {
+  private ctx: RoomState;
+  private env: Bindings;
+  constructor(ctx: RoomState, env: Bindings) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+  protected count(_event: "scans" | "returns" | "packets") {}
+
+  private live(): Entry[] {
+    const entries: Entry[] = [];
+    for (const socket of this.ctx.getWebSockets()) {
+      const state = socket.deserializeAttachment();
+      if (state && socket.readyState === 1) entries.push({ socket, state });
+    }
+    return entries;
+  }
+
+  private drop(socket: Peer, code = 4002, notify = true) {
+    const old = socket.deserializeAttachment();
+    if (!old) return;
+    socket.serializeAttachment(null);
+    if (socket.readyState === 1) socket.close(code);
+    if (old.kind === "desktop") {
+      for (const item of this.live()) if (item.state.owner === old.owner) this.drop(item.socket, code, false);
+    } else if (notify && (old.kind === "scan" || old.kind === "pending")) {
+      const desktop = this.live().find((e) => e.state.kind === "desktop" && e.state.owner === old.owner);
+      desktop?.socket.send(packet(old.kind === "scan" ? 7 : 12, old.id));
+    }
+  }
+
+  private deadline(s: Attachment) {
+    if (s.kind === "proof" || s.kind === "pending") return Math.min(s.until, s.expires);
+    if (s.kind === "desktop" && s.invite) return Math.min(s.invite.expires, s.expires);
+    return s.expires;
+  }
+
+  private sweep() {
+    const now = Date.now();
+    const entries = this.live();
+    const desk = entries.find((e) => e.state.kind === "desktop")?.state;
+    for (const { socket, state } of entries) {
+      const dependent = state.kind !== "desktop" && (state.kind !== "proof" || state.phone);
+      if (
+        dependent &&
+        (desk?.kind !== "desktop" ||
+          desk.owner !== state.owner ||
+          desk.pass !== state.pass ||
+          ((state.kind === "active" || state.kind === "pending") && !desk.keys.includes(state.key)))
+      ) {
+        this.drop(socket, 4003, false);
+        continue;
+      }
+      if (this.env.WITHDRAWN.includes(state.pass) || state.expires <= now) this.drop(socket);
+      else if (state.kind === "desktop" && state.invite && state.invite.expires <= now) {
+        delete state.invite;
+        socket.serializeAttachment(state);
+      } else if (this.deadline(state) <= now) this.drop(socket);
+    }
+  }
+
+  private async schedule() {
+    const next = Math.min(...this.live().map((e) => this.deadline(e.state)));
+    const prior = await this.ctx.storage.getAlarm();
+    if (!Number.isFinite(next)) {
+      if (prior !== null) await this.ctx.storage.deleteAlarm();
+    } else if (prior !== next) await this.ctx.storage.setAlarm(next);
+  }
+
+  alarm() {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.sweep();
+      await this.schedule();
+    });
+  }
+
+  private accept(state: Attachment, first: Uint8Array) {
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment(state);
+    pair[1].send(first);
+    const init: ResponseInit & { webSocket: Peer } = {
+      status: 101,
+      webSocket: pair[0],
+      headers: { "Sec-WebSocket-Protocol": protocol },
+    };
+    return new Response(null, init);
+  }
+
+  async fetch(request: Request) {
+    const auth = request.headers.get("authorization") ?? "";
+    if (
+      request.headers.get("upgrade") !== "websocket" ||
+      request.headers.get("sec-websocket-protocol") !== protocol
+    )
+      return deny();
+    const policy = await policyFor(this.env);
+    const parent = auth.length === 331 ? await verifyParent(policy, auth) : null;
+    const roleOffset = "Bearer ".length + 163 * 2;
+    const role = auth.slice(roleOffset, roleOffset + 2) === "02" ? 2 : 3;
+    const child = parent ? null : await verifyChild(policy, auth, role);
+    if (!parent && !child) return deny();
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.sweep();
+      const entries = this.live();
+      if (entries.filter((e) => e.state.kind === "proof").length >= 4) return deny();
+      const nonce = random(32);
+      const until = Date.now() + deadlineMs;
+      let response: Response;
+      if (parent?.valid()) {
+        response = this.accept(
+          {
+            kind: "proof",
+            phone: false,
+            key: parent.body.slice(18, 50),
+            input: proofInput(parent.body, nonce),
+            owner: hex(random(16)),
+            pass: parent.passId,
+            expires: parent.expiresMs,
+            until,
+          },
+          nonce,
+        );
+      } else if (child?.valid()) {
+        const item = entries.find((e) => e.state.kind === "desktop");
+        const d = item?.state;
+        if (!item || d?.kind !== "desktop" || child.passId !== d.pass) return deny();
+        const base = { owner: d.owner, pass: d.pass, expires: child.expiresMs };
+        if (role === 2) {
+          const other = entries.find((e) => e.state.kind === "scan" && e.state.id === child.id);
+          if (other) {
+            this.drop(other.socket);
+            return deny();
+          }
+          if (
+            d.invite?.id !== child.id ||
+            d.invite.fingerprint !== child.fingerprint ||
+            d.invite.expires !== child.expiresMs
+          )
+            return deny();
+          delete d.invite;
+          item.socket.serializeAttachment(d);
+          response = this.accept({ ...base, kind: "scan", id: child.id, step: 0 }, Uint8Array.of(5));
+          item.socket.send(packet(5, child.id));
+          this.count("scans");
+        } else {
+          const key = child.body.slice(98, 130);
+          if (!d.keys.includes(hex(key))) return deny();
+          response = this.accept(
+            {
+              ...base,
+              kind: "proof",
+              phone: true,
+              key,
+              until,
+              input: new Uint8Array([...phoneProofLabel, ...child.body, ...nonce]),
+            },
+            nonce,
+          );
+          this.count("returns");
+        }
+      } else return deny();
+      await this.schedule();
+      return response;
+    });
+  }
+
+  private async prove(socket: Peer, s: Proof, data: Uint8Array<ArrayBuffer>) {
+    if (data.length !== 64) return this.drop(socket);
+    const key = await crypto.subtle.importKey("raw", s.key, "Ed25519", false, ["verify"]);
+    if (
+      !(await crypto.subtle.verify("Ed25519", key, data, s.input)) ||
+      Date.now() >= this.deadline(s) ||
+      socket.readyState !== 1
+    )
+      return this.drop(socket);
+    const entries = this.live();
+    const old = entries.find((e) => e.state.kind === "desktop");
+    const base = { owner: s.owner, expires: s.expires, pass: s.pass };
+    if (!s.phone) {
+      if (old) this.drop(old.socket, 4001);
+      socket.serializeAttachment({ ...base, kind: "desktop", keys: [], used: [] });
+      socket.send(Uint8Array.of(1));
+      return;
+    }
+    const signing = hex(s.key);
+    if (
+      !old ||
+      old.state.kind !== "desktop" ||
+      old.state.owner !== s.owner ||
+      !old.state.keys.includes(signing) ||
+      entries.some((e) => e.state.kind === "pending")
+    )
+      return this.drop(socket);
+    const takeover = entries.some((e) => e.state.kind === "active" && e.state.key !== signing);
+    const id = hex(random(16));
+    socket.serializeAttachment({
+      ...base,
+      kind: "pending",
+      id,
+      key: signing,
+      step: 0,
+      takeover,
+      until: Date.now() + 15000,
+    });
+    const offer = packet(takeover ? 13 : 9, id);
+    old.socket.send(new Uint8Array([...offer, ...s.key]));
+    socket.send(offer);
+  }
+
+  private control(socket: Peer, d: Desktop, data: Uint8Array, entries: Entry[]) {
+    const op = data[0];
+    const scan = entries.find((e) => e.state.kind === "scan");
+    if (op === 4 && data.length === 1) {
+      const clock = new Uint8Array(9);
+      clock[0] = 4;
+      new DataView(clock.buffer).setBigUint64(1, BigInt(Math.floor(Date.now() / 1000)));
+      return socket.send(clock);
+    }
+    if (op === 2 && data.length === 57) {
+      const id = hex(data.slice(1, 17));
+      const expires = Number(new DataView(data.buffer, data.byteOffset).getBigUint64(17)) * 1000;
+      const now = Date.now();
+      d.used = d.used.filter(([, end]) => end > now);
+      if (
+        d.invite ||
+        scan ||
+        expires <= now ||
+        expires > Math.min(d.expires, now + 300000) ||
+        d.used.length >= 16 ||
+        d.used.some(([prior]) => id === prior)
+      )
+        return socket.send(Uint8Array.of(0));
+      d.used.push([id, expires]);
+      d.invite = { id, expires, fingerprint: hex(data.slice(25)) };
+    } else if (op === 3 && data.length === 1) {
+      delete d.invite;
+      if (scan) this.drop(scan.socket, 4002, false);
+    } else if (op === 8 && data.length === 1) {
+      d.keys = [];
+      for (const entry of entries) {
+        const s = entry.state;
+        if (s.kind === "active" || s.kind === "pending" || (s.kind === "proof" && s.phone))
+          this.drop(entry.socket);
+      }
+    } else if ((op === 8 || op === 15) && data.length === 33) {
+      const key = hex(data.slice(1));
+      if (!d.keys.includes(key)) {
+        if (d.keys.length >= (op === 8 ? 1 : 2)) return socket.send(Uint8Array.of(0));
+        d.keys.push(key);
+      }
+    } else if (op === 12 && data.length === 17) {
+      const pending = entries.find((e) => e.state.kind === "pending" && e.state.id === hex(data.slice(1)));
+      if (pending) this.drop(pending.socket);
+      return;
+    } else return this.drop(socket);
+    socket.serializeAttachment(d);
+    socket.send(Uint8Array.of(op));
+  }
+
+  private route(sender: Peer, data: Uint8Array) {
+    const entries = this.live();
+    const desk = entries.find((e) => e.state.kind === "desktop");
+    if (!desk || desk.state.kind !== "desktop") return this.drop(sender);
+    const op = data[0];
+    const fromDesk = sender === desk.socket;
+    if (fromDesk && ![6, 10, 11, 14, 16].includes(op)) return this.control(sender, desk.state, data, entries);
+    const id = hex(data.slice(1, 17));
+    const target = entries.find(
+      (e) => "id" in e.state && e.state.id === id && (fromDesk || e.socket === sender),
+    );
+    if (!target) return;
+    const { socket, state: s } = target;
+    if (s.kind === "proof" || s.kind === "desktop" || s.owner !== desk.state.owner) return;
+    const receiver = fromDesk ? socket : desk.socket;
+    const size = data.length - 17;
+    if (s.kind === "active") {
+      if (op !== 16 || size < 17) return this.drop(socket);
+      receiver.send(data);
+      this.count("packets");
+      return;
+    }
+    const scan = s.kind === "scan";
+    const last = s.step === (scan ? 4 : 3);
+    const expected = scan ? 6 : last ? (s.takeover ? 14 : 11) : 10;
+    const direction = scan ? s.step === 1 || last : s.step % 2 === 1;
+    const validSize =
+      s.step < (scan ? 3 : 2)
+        ? size > 0 && size <= 256
+        : scan
+          ? size === (last ? 388 : 144)
+          : size === (last ? 32 : s.takeover ? 65 : 64);
+    if (op !== expected || fromDesk !== direction || !validSize) return this.drop(socket);
+    receiver.send(data);
+    if (!last) {
+      s.step++;
+      socket.serializeAttachment(s);
+    } else if (scan) this.drop(socket, 1000, false);
+    else {
+      socket.serializeAttachment({ ...s, kind: "active" });
+      for (const e of entries) {
+        if (e.state.kind === "active" || (e.state.kind === "proof" && e.state.phone))
+          this.drop(e.socket, 4004);
+      }
+    }
+  }
+
+  webSocketMessage(socket: Peer, message: ArrayBuffer | string) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.sweep();
+      const state = socket.deserializeAttachment();
+      if (!state) return;
+      try {
+        if (typeof message === "string" || message.byteLength > 405 || message.byteLength === 0)
+          this.drop(socket);
+        else if (state.kind === "proof") await this.prove(socket, state, new Uint8Array(message));
+        else {
+          const data = new Uint8Array(message);
+          this.route(socket, data);
+          // Data packets never extend a deadline. Avoid alarm storage on the hot path.
+          if (data[0] === 16) return;
+        }
+      } catch {
+        this.drop(socket);
+      }
+      await this.schedule();
+    });
+  }
+
+  webSocketClose(socket: Peer) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.drop(socket);
+      await this.schedule();
+    });
+  }
+  webSocketError(socket: Peer) {
+    return this.webSocketClose(socket);
+  }
+}
