@@ -250,3 +250,11 @@ The development command wraps the ephemeral loopback Worker in a loopback-only T
 The check confirms reachability of the local Worker only. It conveys no pass, learner information, pairing state or authorization. WebSocket upgrades retain all v1 checks and the synthetic local audience. A missing or stale certificate, wrong response or timeout means unavailable. Only a new successful check may show availability. No new route exists on the deployed Worker entry point.
 
 Protocol self-review. Keep the private TLS key in memory, regenerate on restart and trust the certificate only for the debug check. Check failure must leave the sample reader usable. Previously issued synthetic credentials cannot survive a restart. No production credentials or lesson data belong on this listener.
+
+### Native simulator class preview (MR16)
+
+Opt in locally by naming a simulator in the desktop development command. This authorizes one synthetic learner and one scan on that simulator. No access to personal workspaces. The desktop passes the v1 invitation envelope (372 bytes), desktop channel public key (32 bytes) and invitation secret (32 bytes) through an app-private, single-use pipe in place of a QR scan. No bearer in arguments, files or diagnostics. Keep the TLS certificate provisioned separately. Do not ship this transport in release apps.
+
+Use the existing signed scan, empty Noise handshake, encrypted phone confirmation and sealed grant. Close the pairing socket. Return with a fresh proof, Noise IK handshake and channel ID confirmation. Only after desktop acceptance may the phone send one sealed opcode 16 request containing the ASCII bytes classes-v1. Reply once with at most 350 UTF-8 bytes of JSON containing a synthetic course, title, goal, explanation, question and answer. Reject other requests, identities, contexts and frame sizes. Discard all device and session material at the end. This preview exercises pairing and immediate return, without persistent trust or submissions.
+
+Self-review. Each target gets an independent desktop identity and room. A failed scan or resume requires a fresh desktop command. A delayed or failed preview must leave the sample UI usable. Production pairing requires separate learner approval and native key storage.
