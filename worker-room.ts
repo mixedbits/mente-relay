@@ -10,6 +10,7 @@ import {
 } from "./traffic.ts";
 import {
   deadlineMs,
+  digest,
   hex,
   phoneProofLabel,
   proofInput,
@@ -39,7 +40,8 @@ export interface RoomState {
   };
 }
 
-type Base = { usage?: Usage; pass: string; expires: number; owner: string };
+type Denials = { retired: boolean; phones: string[]; parents: string[] };
+type Base = { room: string; issuer: string; usage?: Usage; pass: string; expires: number; owner: string };
 type Desktop = Base & {
   kind: "desktop";
   keys: string[];
@@ -49,6 +51,7 @@ type Desktop = Base & {
 type Proof = Base & {
   kind: "proof";
   phone: boolean;
+  signing?: string;
   key: Uint8Array<ArrayBuffer>;
   input: Uint8Array<ArrayBuffer>;
   until: number;
@@ -71,6 +74,7 @@ const packet = (op: number, id: string) => new Uint8Array([op, ...decode(id)]);
 const deny = () => new Response(null, { status: 403 });
 
 export class RelayRoom {
+  private denied?: Denials;
   private budget: RoomBudget;
   private ctx: RoomState;
   private env: Bindings;
@@ -109,23 +113,51 @@ export class RelayRoom {
     return s.expires;
   }
 
+  // One writer per room. Restore once on wake, including when no sockets survived.
+  private async restore() {
+    this.denied ??= (await this.ctx.storage.get<Denials>("denials")) ?? {
+      retired: false,
+      phones: [],
+      parents: [],
+    };
+    return this.denied;
+  }
+
+  private blocked(pass: string) {
+    return this.denied!.retired || this.denied!.parents.includes(pass) || this.env.WITHDRAWN.includes(pass);
+  }
+
   private sweep() {
     const now = Date.now();
     const entries = this.live();
     const desk = entries.find((e) => e.state.kind === "desktop")?.state;
     for (const { socket, state } of entries) {
+      const signing =
+        state.kind === "proof"
+          ? state.signing
+          : state.kind === "pending" || state.kind === "active"
+            ? state.key
+            : undefined;
+      if (
+        state.issuer !== this.env.ISSUER_PUBLIC_KEY ||
+        this.blocked(state.pass) ||
+        (signing && this.denied!.phones.includes(signing))
+      ) {
+        this.drop(socket, 4003);
+        continue;
+      }
       const dependent = state.kind !== "desktop" && (state.kind !== "proof" || state.phone);
       if (
         dependent &&
         (desk?.kind !== "desktop" ||
           desk.owner !== state.owner ||
-          desk.pass !== state.pass ||
+          desk.room !== state.room ||
           ((state.kind === "active" || state.kind === "pending") && !desk.keys.includes(state.key)))
       ) {
         this.drop(socket, 4003, false);
         continue;
       }
-      if (this.env.WITHDRAWN.includes(state.pass) || state.expires <= now) this.drop(socket);
+      if (state.expires <= now) this.drop(socket);
       else if (state.kind === "desktop" && state.invite && state.invite.expires <= now) {
         delete state.invite;
         socket.serializeAttachment(state);
@@ -143,6 +175,7 @@ export class RelayRoom {
 
   alarm() {
     return this.ctx.blockConcurrencyWhile(async () => {
+      await this.restore();
       this.sweep();
       await this.schedule();
     });
@@ -168,6 +201,7 @@ export class RelayRoom {
       request.headers.get("sec-websocket-protocol") !== protocol
     )
       return deny();
+    const issuer = this.env.ISSUER_PUBLIC_KEY;
     const policy = await policyFor(this.env);
     const parent = auth.length === 331 ? await verifyParent(policy, auth) : null;
     const roleOffset = "Bearer ".length + 163 * 2;
@@ -175,6 +209,9 @@ export class RelayRoom {
     const child = parent ? null : await verifyChild(policy, auth, role);
     if (!parent && !child) return deny();
     return this.ctx.blockConcurrencyWhile(async () => {
+      await this.restore();
+      this.sweep();
+      if (issuer !== this.env.ISSUER_PUBLIC_KEY || this.blocked((parent ?? child)!.passId)) return deny();
       const admitted = await this.budget.admit(Date.now());
       this.sweep();
       const entries = this.live();
@@ -192,6 +229,8 @@ export class RelayRoom {
           {
             kind: "proof",
             phone: false,
+            issuer,
+            room: parent.room,
             key: parent.body.slice(18, 50),
             input: proofInput(parent.body, nonce),
             owner: hex(random(16)),
@@ -204,8 +243,14 @@ export class RelayRoom {
       } else if (child?.valid()) {
         const item = entries.find((e) => e.state.kind === "desktop");
         const d = item?.state;
-        if (!item || d?.kind !== "desktop" || child.passId !== d.pass) return deny();
-        const base = { owner: d.owner, pass: d.pass, expires: child.expiresMs };
+        if (!item || d?.kind !== "desktop" || child.room !== d.room) return deny();
+        const base = {
+          issuer,
+          room: child.room,
+          owner: d.owner,
+          pass: child.passId,
+          expires: child.expiresMs,
+        };
         if (role === 2) {
           const other = entries.find((e) => e.state.kind === "scan" && e.state.id === child.id);
           if (other) {
@@ -225,12 +270,15 @@ export class RelayRoom {
           this.count("scans");
         } else {
           const key = child.body.slice(98, 130);
-          if (!d.keys.includes(hex(key))) return deny();
+          const signing = hex(await digest(key));
+          if (this.denied!.phones.includes(signing) || !d.keys.includes(signing) || !child.valid())
+            return deny();
           response = this.accept(
             {
               ...base,
               kind: "proof",
               phone: true,
+              signing,
               key,
               until,
               input: new Uint8Array([...phoneProofLabel, ...child.body, ...nonce]),
@@ -256,15 +304,23 @@ export class RelayRoom {
       return this.drop(socket);
     const entries = this.live();
     const old = entries.find((e) => e.state.kind === "desktop");
-    const base = { owner: s.owner, expires: s.expires, pass: s.pass, usage: s.usage };
+    const base = {
+      issuer: s.issuer,
+      room: s.room,
+      owner: s.owner,
+      expires: s.expires,
+      pass: s.pass,
+      usage: s.usage,
+    };
     if (!s.phone) {
       if (old) this.drop(old.socket, 4001);
       socket.serializeAttachment({ ...base, kind: "desktop", keys: [], used: [] });
       socket.send(Uint8Array.of(1));
       return;
     }
-    const signing = hex(s.key);
+    const signing = s.signing;
     if (
+      !signing ||
       !old ||
       old.state.kind !== "desktop" ||
       old.state.owner !== s.owner ||
@@ -288,7 +344,7 @@ export class RelayRoom {
     socket.send(offer);
   }
 
-  private control(socket: Peer, d: Desktop, data: Uint8Array, entries: Entry[]) {
+  private async control(socket: Peer, d: Desktop, data: Uint8Array, entries: Entry[]) {
     const op = data[0];
     const scan = entries.find((e) => e.state.kind === "scan");
     if (op === 4 && data.length === 1) {
@@ -296,6 +352,35 @@ export class RelayRoom {
       clock[0] = 4;
       new DataView(clock.buffer).setBigUint64(1, BigInt(Math.floor(Date.now() / 1000)));
       return socket.send(clock);
+    }
+    if (
+      (op === 19 && data.length === 33) ||
+      (op === 20 && data.length === 1) ||
+      (op === 21 && data.length === 17)
+    ) {
+      const next = structuredClone(this.denied!);
+      if (op === 20) next.retired = true;
+      else {
+        const list = op === 19 ? next.phones : next.parents;
+        const id = op === 19 ? hex(await digest(data.slice(1))) : hex(data.slice(1));
+        if (!list.includes(id)) {
+          if (list.length >= 64) return socket.send(Uint8Array.of(0));
+          list.push(id);
+        }
+      }
+      await this.ctx.storage.put("denials", next);
+      this.denied = next;
+      d.keys = d.keys.filter((key) => !next.phones.includes(key));
+      socket.serializeAttachment(d);
+      // Clear candidates before acknowledging, even if the transport has a
+      // close handshake outstanding. Self-withdrawal needs the reply first.
+      if (op === 19) this.sweep();
+      try {
+        socket.send(Uint8Array.of(op));
+      } finally {
+        if (op !== 19) this.sweep();
+      }
+      return;
     }
     if (op === 2 && data.length === 57) {
       const id = hex(data.slice(1, 17));
@@ -324,7 +409,8 @@ export class RelayRoom {
           this.drop(entry.socket);
       }
     } else if ((op === 8 || op === 15) && data.length === 33) {
-      const key = hex(data.slice(1));
+      const key = hex(await digest(data.slice(1)));
+      if (this.denied!.phones.includes(key)) return socket.send(Uint8Array.of(0));
       if (!d.keys.includes(key)) {
         if (d.keys.length >= (op === 8 ? 1 : 2)) return socket.send(Uint8Array.of(0));
         d.keys.push(key);
@@ -392,6 +478,7 @@ export class RelayRoom {
 
   webSocketMessage(socket: Peer, message: ArrayBuffer | string) {
     return this.ctx.blockConcurrencyWhile(async () => {
+      await this.restore();
       this.sweep();
       const state = socket.deserializeAttachment();
       if (!state) return;
@@ -418,7 +505,9 @@ export class RelayRoom {
             socket.serializeAttachment(state);
             if (state.kind === "proof") await this.prove(socket, state, data);
             else {
-              this.route(socket, data);
+              this.sweep();
+              if (!socket.deserializeAttachment()) return;
+              await this.route(socket, data);
               if (data[0] >= 16 && data[0] <= 18) return;
             }
           }

@@ -68,7 +68,7 @@ The child body is bytes 162–307. The desktop signs the role label, one zero by
 ### Who checks what
 
 1. **Edge, before room lookup.** Require the exact encoding, version and role. Validate the parent with the configured issuer, audience, time and withdrawal list. Derive the room from the verified parent. Check the child's signature, parent ID, room, audience, lifetime and applicable admission limits. Refuse any mismatch with the same generic denial. Never accept a caller-supplied room route.
-2. **Room, before forwarding.** Require the same active, proven desktop identity with a valid service pass. Recheck expiry and withdrawal on admission. Allow only an open invitation ID or an allowed phone signing key. Store only transient routing state. The room cannot approve pairing or select a learner.
+2. **Room, before forwarding.** Require the same active, proven desktop identity with a valid service pass. Recheck expiry and withdrawal on admission. Allow only an open invitation ID or an allowed phone signing key. Keep live routes transient. The Worker persists traffic counters and denial records separately. The room cannot approve pairing or select a learner.
 3. **Desktop, before data.** Verify the paired channel identity and its binding to the signing key and learner in the local record. Require the current learner and fresh authenticated post-handshake confirmation. No lesson data or side effects during handshakes. Authorize every operation separately.
 
 ### First pairing
@@ -87,7 +87,7 @@ After proof, the room offers a pending channel to the desktop for up to 15 secon
 ### Rotation and recovery
 
 - **Routine renewal.** Start replacing a 90-day service pass at least 30 days before expiry. Keep both parents valid for the same desktop key until the older one expires. A room accepts a valid child under either verified parent for that key. Refresh the grant after seven days or immediately on parent change, whichever comes first. Deliver it through the authenticated channel and persist it before discarding the old grant. If the old pass expires before contact, pair again. No grace after expiry.
-- **Removal and withdrawal.** Revoke a phone at the desktop first and terminate its channel. Remove its signing key from the room. A withdrawn parent immediately invalidates its descendants, even during overlap. For a compromised desktop retire the room and all its parent passes. A new desktop key means a new room and fresh pairing. Hosted enforcement and timing are MR13 acceptance checks.
+- **Removal and withdrawal.** Revoke a phone at the desktop first and terminate its channel. Remove its signing key from the room. A withdrawn parent immediately invalidates its descendants, even during overlap. For a compromised desktop retire the room and all its parent passes. A new desktop key means a new room and fresh pairing. MR13 measures local enforcement. Hosted timing requires a later pilot.
 
 | Condition | Phone behavior |
 | --- | --- |
@@ -115,7 +115,7 @@ The v1 desktop challenge and acceptance stay unchanged. After acceptance, each c
 | Desktop | 3 | Cancel any pending scan and reply 3 |
 | Room | 5 followed by invitation ID (16) to desktop, 5 alone to scanner | Pending only. No pairing approval or lesson access |
 
-Malformed controls and overlapping registrations terminate the desktop socket. The local room requires the same parent pass as the current desktop. Renewal across parents is future work. The scan uses the v1 envelope on a separate upgrade. Verify signatures and time before looking up the room. Consume the matching registration synchronously before upgrade. Refuse invalid or unmatched scans with HTTP 403. A competing valid scan cancels the pending socket. A disconnect, expiry, replacement, withdrawal or unexpected scanner message ends pending access. The desktop must discard outstanding invitations on reconnect. The local registry is scoped to a proven socket and cannot protect against a compromised desktop.
+Malformed controls and overlapping registrations terminate the desktop socket. The local room requires the same parent pass as the current desktop. The Worker supports renewal across parents in MR13. The scan uses the v1 envelope on a separate upgrade. Verify signatures and time before looking up the room. Consume the matching registration synchronously before upgrade. Refuse invalid or unmatched scans with HTTP 403. A competing valid scan cancels the pending socket. A disconnect, expiry, replacement, withdrawal or unexpected scanner message ends pending access. The desktop must discard outstanding invitations on reconnect. The local registry is scoped to a proven socket and cannot protect against a compromised desktop.
 
 Protocol self-review covered time skew, concurrent scans and stale registration. The relay supplies wall time and the desktop separately limits elapsed time. Implementation self-review checked the upgrade order, single-use state and cleanup against the signed scan and replay tests. The synthetic scanner receives the envelope in process. MR06 extends that flow with interruption notices and encrypted pairing. Independent review remains necessary before rollout.
 
@@ -214,3 +214,19 @@ Protocol self-review. A stalled transfer cannot spend the small packet slots or 
 Implementation self-review. The Worker persists one counter record per room. It charges each upgrade and reserves message capacity in blocks of 32 and byte capacity in blocks of 65,536, capped at the remaining allowance. Socket counters and channel credits live in attachments. Promotion preserves the sender’s counters. A new minute resets rate allowances without acknowledging outstanding packets. A socket can have at most 65,536 bytes of bulk and 3,240 bytes of small data awaiting acknowledgement per direction. The Node reference adapter keeps its original short-message protocol.
 
 The local transfer check measures time from the first chunk through the final cumulative acknowledgement, and separately from answer submission through desktop grading. It verifies the figure and grade, then checks the no-ack cutoff. Repeated connections and a second room exercise isolation in the local runtime. Production tuning, including the effect of cold wake and minute boundaries, requires hosted measurements.
+
+### Worker revocation and rotation (MR13)
+
+Worker v1 adds three binary controls from the proven desktop. Older adapters close on unsupported controls. Do not enable these controls on the Node reference adapter. Apply desktop trust changes locally first. A refusal or disconnect never authorizes deletion of endpoint keys.
+
+- Send 19 plus a 32-byte phone signing key to deny that key for this room. Cancel matching proofs, pending handoffs and active channels with 4003. Remove authorization even across desktop replacement. Registration of a denied key returns byte 0. Pair again with a new key.
+- Send 20 alone to permanently retire the desktop room. Deny every later upgrade with 403, including a newly issued pass for that desktop identity. Start over with a fresh desktop identity and fresh pairing.
+- Send 21 plus a 16-byte parent ID for emergency withdrawal within this room. Drop that pass and all descendants with 4003. Withdrawing the connected desktop also ends its dependent channels. Keep the issuer withdrawal list updated for rejection before routing.
+
+Persist denials before acknowledging with the single opcode byte. For retirement or self-withdrawal send the acknowledgement before closing the desktop. Repeated denials are idempotent. Store at most 64 distinct phone key digests and 64 parent IDs per room. At capacity return 0 for a new entry and retire the room to reset trust. Malformed desktop controls close the sender. A phone cannot issue controls.
+
+Renew by proving a replacement desktop socket and re-registering approved phones. Accept unexpired signed children of either valid parent for the same desktop identity. Invitations still require the live registration fingerprint. Preserve the actual parent on every attachment. Replace the trusted issuer pin to retire the old issuer in one cutover. Roll new passes out before cutover and reconnect afterward.
+
+Protocol self-review. Serialize admission, withdrawal and forwarding. Load durable denials on wake before using attachments. Acknowledged denials take effect before the next event and cannot recall bytes already sent. Check the configured issuer and withdrawal list on each admission and room event. Configuration propagation and wake of idle rooms require operational controls in MR14. No public administrative endpoint is added. This step exercises relay enforcement locally. Automatic grant refresh, secure storage and hosted propagation remain unverified.
+
+Implementation self-review. A local run observed active and pending closure in 1 ms and the desktop acknowledgement in 2 ms. The proof socket reported closure after 10,009 ms, near its original deadline. A delayed valid signature produced no offer. A separate room test verifies the proof attachment is cleared during removal and a fresh room rejects re-registration. The cause of the runtime close delay remains open. These observations do not bound transport close latency. Configuration changes take effect on the next event with the new bindings. Test forced wake and shutdown separately before hosting.

@@ -35,7 +35,7 @@ test("a silent desktop proof expires without disturbing a proven socket", { time
   desktop.terminate();
 });
 
-test("a fresh room instance restores routing using only attached metadata", async () => {
+function sleepingRoom() {
   const sockets: Peer[] = [];
   const delivered: Uint8Array[] = [];
   function peer(value: Parameters<Peer["serializeAttachment"]>[0]) {
@@ -83,8 +83,14 @@ test("a fresh room instance restores routing using only attached metadata", asyn
       },
     },
   };
-  const env = { WITHDRAWN: [] } as unknown as Bindings;
-  const base = { owner: "session", pass: "parent", expires: Date.now() + 60000 };
+  const env = { ISSUER_PUBLIC_KEY: "issuer", WITHDRAWN: [] } as unknown as Bindings;
+  const base = {
+    issuer: "issuer",
+    room: "room",
+    owner: "session",
+    pass: "parent",
+    expires: Date.now() + 60000,
+  };
   const desktop = peer({ ...base, kind: "desktop", keys: ["device"], used: [] });
   const phone = peer({
     ...base,
@@ -95,6 +101,32 @@ test("a fresh room instance restores routing using only attached metadata", asyn
     step: 3,
     until: 0,
   });
+  return { ctx, env, desktop, phone, peer, base, delivered, alarm: () => next };
+}
+
+test("wake applies retirement before a late message or stale attachment can restore access", async () => {
+  const { ctx, env, desktop, phone, peer, delivered } = sleepingRoom();
+  const stale = desktop.deserializeAttachment();
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, Uint8Array.of(20).buffer);
+  assert.equal(desktop.readyState, 3);
+  assert.equal(phone.readyState, 3);
+  const late = peer(stale);
+  await new RelayRoom(ctx, env).webSocketMessage(late, Uint8Array.of(4).buffer);
+  assert.equal(late.readyState, 3);
+  assert.deepEqual(delivered, [Uint8Array.of(20)]);
+});
+
+test("issuer cutover invalidates live attachments on wake", async () => {
+  const { ctx, env, desktop, phone, delivered } = sleepingRoom();
+  env.ISSUER_PUBLIC_KEY = "replacement";
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, Uint8Array.of(4).buffer);
+  assert.equal(desktop.readyState, 3);
+  assert.equal(phone.readyState, 3);
+  assert.equal(delivered.length, 0);
+});
+
+test("a fresh room instance restores routing using only attached metadata", async () => {
+  const { ctx, env, desktop, phone, peer, base, delivered, alarm } = sleepingRoom();
   const stale = peer({
     ...base,
     owner: "prior",
@@ -137,5 +169,32 @@ test("a fresh room instance restores routing using only attached metadata", asyn
   await new RelayRoom(ctx, env).alarm();
   assert.equal(phone.readyState, 3);
   assert.equal(desktop.readyState, 3);
-  assert.equal(next, null);
+  assert.equal(alarm(), null);
+});
+
+test("removal clears a silent proof before another event and survives wake", async () => {
+  const { ctx, env, desktop, base, peer, delivered } = sleepingRoom();
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const frame = new Uint8Array([8, ...key]);
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, new Uint8Array([8]).buffer);
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, frame.buffer);
+  const state = desktop.deserializeAttachment();
+  assert.ok(state?.kind === "desktop" && state.keys.length === 1);
+  const silent = peer({
+    ...base,
+    kind: "proof",
+    phone: true,
+    key,
+    signing: state.keys[0],
+    input: new Uint8Array(32),
+    until: Date.now() + 10000,
+  });
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, new Uint8Array([19, ...key]).buffer);
+  assert.equal(silent.deserializeAttachment(), null);
+  assert.equal(silent.readyState, 3);
+  await new RelayRoom(ctx, env).webSocketMessage(desktop, frame.buffer);
+  assert.deepEqual(
+    delivered.map((frame) => frame[0]),
+    [8, 8, 19, 0],
+  );
 });
