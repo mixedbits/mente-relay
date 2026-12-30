@@ -61,6 +61,12 @@ Only `npm run demo` uses disposable lab tickets. Each command starts a fresh rel
 
 Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the disconnect demo. No external secrets are required. Read [the secrets policy](SECRETS.md) before contributing. See [AGENTS.md](AGENTS.md) for contribution conventions and [PROTOCOL.md](PROTOCOL.md) for the wire format.
 
+### Worker admission check
+
+Run `npm run test:worker` to exercise the [Worker entry point](worker.ts) inside local `workerd`. The test generates disposable identities and substitutes a room that counts lookups. All three signed roles must reach the expected room. Every rejected request must stop before lookup. This check opens no public listener, requires no cloud account and runs as part of `npm test`.
+
+The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](worker-check.jsonc) references the test handler only. Live room sockets and hibernation belong to MR11. The authenticated lesson still runs through the Node loopback adapter.
+
 ## Release readiness
 
 The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

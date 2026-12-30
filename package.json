@@ -7,13 +7,14 @@
   },
   "scripts": {
     "demo": "cargo build --locked --quiet && node lab.ts",
-    "test": "cargo test --locked && tsc --noEmit && cargo build --locked --quiet --bin desktop-check && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse && node admission-demo.ts --test-return && node admission-demo.ts --test-handoff && node admission-demo.ts --test-cancel && node admission-demo.ts --test-decline",
+    "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse && node admission-demo.ts --test-return && node admission-demo.ts --test-handoff && node admission-demo.ts --test-cancel && node admission-demo.ts --test-decline",
     "check:secrets": "node check-secrets.ts",
     "admission": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts",
     "pair": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --pair",
     "return": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --return",
     "handoff": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --handoff",
-    "lesson": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --lesson"
+    "lesson": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --lesson",
+    "test:worker": "workerd test worker-check.jsonc"
   },
   "dependencies": {
     "ws": "^8.23.4"
@@ -21,6 +22,8 @@
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/ws": "^8.18.2",
-    "typescript": "^5.9.3"
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3",
+    "workerd": "1.20261217.1"
   }
 }
