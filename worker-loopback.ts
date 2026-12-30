@@ -3,13 +3,13 @@ import worker, { type Bindings } from "./worker.ts";
 import { RelayRoom } from "./worker-room.ts";
 
 export class LocalRoom extends RelayRoom {
-  protected count(event: "scans" | "returns" | "packets") {
+  protected count(event: "scans" | "returns" | "packets" | "proofStops") {
     console.log("count " + event);
   }
 }
 
 export default {
-  fetch(request: Request, env: Bindings) {
+  async fetch(request: Request, env: Bindings) {
     const url = new URL(request.url);
     if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") return new Response(null, { status: 403 });
     if (request.headers.get("sec-websocket-protocol") === "menterelay.lab.v1")
@@ -20,6 +20,14 @@ export default {
       method: request.method,
       headers,
     });
-    return worker.fetch(translated, env);
+    const response = await worker.fetch(translated, env);
+    console.log(
+      response.status === 101 || response.ok
+        ? "count accepted"
+        : response.status >= 500
+          ? "count unavailable"
+          : "count refused",
+    );
+    return response;
   },
 };

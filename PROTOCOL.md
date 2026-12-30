@@ -230,3 +230,15 @@ Renew by proving a replacement desktop socket and re-registering approved phones
 Protocol self-review. Serialize admission, withdrawal and forwarding. Load durable denials on wake before using attachments. Acknowledged denials take effect before the next event and cannot recall bytes already sent. Check the configured issuer and withdrawal list on each admission and room event. Configuration propagation and wake of idle rooms require operational controls in MR14. No public administrative endpoint is added. This step exercises relay enforcement locally. Automatic grant refresh, secure storage and hosted propagation remain unverified.
 
 Implementation self-review. A local run observed active and pending closure in 1 ms and the desktop acknowledgement in 2 ms. The proof socket reported closure after 10,009 ms, near its original deadline. A delayed valid signature produced no offer. A separate room test verifies the proof attachment is cleared during removal and a fresh room rejects re-registration. The cause of the runtime close delay remains open. These observations do not bound transport close latency. Configuration changes take effect on the next event with the new bindings. Test forced wake and shutdown separately before hosting.
+
+### Worker operational controls (MR14)
+
+Trusted Worker and room bindings require RELAY_MODE and SESSION_EPOCH. The epoch is a positive safe integer. No v1 client frame changes. Ignore caller-supplied policy headers. Missing or invalid controls act as stop. An old attachment without an epoch cannot resume.
+
+- **open** admits signed upgrades. A changed epoch invalidates existing sockets even if the room slept through a stop.
+- **drain** returns empty, non-cacheable HTTP 503 before room lookup. Keep proven desktops and active channels in the current epoch. Cancel proofs, scans, pending returns and open invitations on the next room event. Refuse new invitation registration with byte 0. Keep desktop revocation available.
+- **stop** rejects upgrades as above. Close all sockets with code 4010 before routing another message. Increment the epoch when stopping and keep that increment when reopening. Use 4010 for cancelled candidates and stale epochs too. Never erase credentials on this signal.
+
+A trusted caller can trigger a policy check on an individual room through its private binding with POST https://room.invalid/wake and no body. The room applies its own configuration and returns an empty 204. This request supplies no policy or identity. The public Worker never forwards this route. A wake is idempotent. No room directory or periodic polling is required.
+
+Protocol self-review. A queued event must observe the current room policy before promotion or forwarding. A room that missed a stop rejects its old sockets by epoch on the next event. A sleeping room without a targeted wake may stay connected until traffic or an alarm. Reopening after drain preserves established sessions. These controls cannot retract delivered packets or guarantee propagation time across hosts.
