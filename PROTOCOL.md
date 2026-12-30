@@ -242,3 +242,11 @@ Trusted Worker and room bindings require RELAY_MODE and SESSION_EPOCH. The epoch
 A trusted caller can trigger a policy check on an individual room through its private binding with POST https://room.invalid/wake and no body. The room applies its own configuration and returns an empty 204. This request supplies no policy or identity. The public Worker never forwards this route. A wake is idempotent. No room directory or periodic polling is required.
 
 Protocol self-review. A queued event must observe the current room policy before promotion or forwarding. A room that missed a stop rejects its old sockets by epoch on the next event. A sleeping room without a targeted wake may stay connected until traffic or an alarm. Reopening after drain preserves established sessions. These controls cannot retract delivered packets or guarantee propagation time across hosts.
+
+### Local simulator transport (MR16 preparation)
+
+The development command wraps the ephemeral loopback Worker in a loopback-only TLS listener on port 8787. Only the simulator harness accepts GET /ready with no query or body. It returns an empty 204 with X-MenteRelay: v1 and Cache-Control: no-store. Both simulators use 127.0.0.1. The Android emulator requires an adb reverse mapping on port 8787. Both use a fresh per-run public certificate provisioned out of band. Do not change system trust or allow cleartext in mobile builds.
+
+The check confirms reachability of the local Worker only. It conveys no pass, learner information, pairing state or authorization. WebSocket upgrades retain all v1 checks and the synthetic local audience. A missing or stale certificate, wrong response or timeout means unavailable. Only a new successful check may show availability. No new route exists on the deployed Worker entry point.
+
+Protocol self-review. Keep the private TLS key in memory, regenerate on restart and trust the certificate only for the debug check. Check failure must leave the sample reader usable. Previously issued synthetic credentials cannot survive a restart. No production credentials or lesson data belong on this listener.

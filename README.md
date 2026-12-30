@@ -45,6 +45,14 @@ Drawn with [FigureFactory](https://github.com/mixedbits/figure-factory) · [Edit
 
 The desktop must be awake and online for live lessons. The relay does not host a copy of the course.
 
+## Run the local simulator relay
+
+Use Node 24, stable Rust and OpenSSL 3 on PATH. From the repository root run `npm ci` and `npm run dev`. Leave it running until you finish testing. Stop it with Ctrl+C.
+
+The command starts local workerd on an ephemeral loopback port. A synthetic Rust desktop and phone exercise pairing and interrupted receipt recovery through that Worker. Expect one grade. Once the check passes, the command writes a disposable public certificate to `target/simulator.der` and reports readiness on loopback port 8787. The TLS private key stays in memory. Never expose this development listener or use real credentials.
+
+Follow the [mobile simulator instructions](https://github.com/mixedbits/open-mente-mobile#check-a-local-relay) after each restart. The certificate lasts one day. Only the local adapter answers the [readiness check](PROTOCOL.md#local-simulator-transport-mr16-preparation). Native phone pairing and desktop class sync remain separate work.
+
 ## Try it
 
 Run an authenticated lesson with a simulated phone and desktop in one Rust process. They connect through real loopback WebSockets and a TypeScript relay.

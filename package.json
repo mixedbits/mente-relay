@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "cargo build --locked --quiet --bin desktop-check && node tools/local/dev.ts",
     "demo": "cargo build --locked --quiet && node tools/local/lab.ts",
     "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test relay/tests/*.test.ts && npm run admission && npm run demo -- --drop-receipt && node tools/local/admission-demo.ts --test-approve && node tools/local/admission-demo.ts --test-refuse && node tools/local/admission-demo.ts --test-return && node tools/local/admission-demo.ts --test-handoff && node tools/local/admission-demo.ts --test-cancel && node tools/local/admission-demo.ts --test-decline && node tools/local/admission-demo.ts --test-handoff --worker && node tools/local/admission-demo.ts --test-decline --worker && npm run test:traffic",
     "check:secrets": "node scripts/check-secrets.ts",

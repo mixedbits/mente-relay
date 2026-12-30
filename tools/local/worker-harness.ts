@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { hex } from "../../relay/src/admission.ts";
 
-export async function listenWorker(issuer: CryptoKey) {
+export async function listenWorker(issuer: CryptoKey, persistent = false) {
   const origin = "wss://relay.invalid";
   const publicKey = hex(new Uint8Array(await crypto.subtle.exportKey("raw", issuer)));
   const binary: string = createRequire(import.meta.url)("workerd").default;
@@ -35,7 +35,7 @@ export async function listenWorker(issuer: CryptoKey) {
     ["serve", config, "-s", "http=127.0.0.1:0", "--control-fd=3", "--data-dir=" + dir + "/state"],
     {
       stdio: ["ignore", "pipe", "pipe", "pipe"],
-      timeout: 100000,
+      timeout: persistent ? 0 : 100000,
     },
   );
   const done = once(child, "close");
@@ -77,7 +77,7 @@ export async function listenWorker(issuer: CryptoKey) {
     const { port, event, socket } = JSON.parse(line.value);
     if (event !== "listen" || socket !== "http" || !Number.isInteger(port) || port < 1 || port > 65535)
       throw new Error("Unexpected listener");
-    return { origin, port: port as number, stats, close };
+    return { origin, port: port as number, stats, close, done };
   } catch (error) {
     await close();
     throw error;

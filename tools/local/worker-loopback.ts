@@ -12,6 +12,19 @@ export default {
   async fetch(request: Request, env: Bindings) {
     const url = new URL(request.url);
     if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") return new Response(null, { status: 403 });
+    if (
+      request.method === "GET" &&
+      request.url === url.origin + "/ready" &&
+      !request.headers.has("upgrade") &&
+      !request.headers.has("authorization") &&
+      !request.headers.has("origin") &&
+      request.body === null
+    ) {
+      return new Response(null, {
+        status: 204,
+        headers: { "X-MenteRelay": "v1", "Cache-Control": "no-store" },
+      });
+    }
     if (request.headers.get("sec-websocket-protocol") === "menterelay.lab.v1")
       console.log("count labTickets");
     const headers = new Headers(request.headers);
