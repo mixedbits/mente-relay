@@ -2,7 +2,7 @@
 
 **First release** · An invited learner pairs a phone, opens a class over cellular, asks a tutor and submits an answer. The desktop saves one grade and the phone can recover the receipt after a disconnect.
 
-**Next ticket** · [MR14](#mr14) — operational controls. Run `npm run lesson:worker` to try the authenticated local flow. **MR27** is the invite-only release decision.
+**Next ticket** · [MR15](#mr15) — repeatable measurements. Run `npm run lesson:worker` to try the authenticated local flow. **MR27** is the invite-only release decision.
 
 [Architecture](README.md#planned-architecture) · [Protocol](PROTOCOL.md) · [Secrets](SECRETS.md) · [Contribution checks](AGENTS.md)
 
@@ -29,6 +29,7 @@
 | MR11 · Hibernating room | [Implementation](https://github.com/mixedbits/mente-relay/commit/1ff714a2c954fc0cdb30c44d8aacbecbdd89c8ac) · `npm run lesson:worker` recovers the original grade. `npm run test:room` checks alarms, restored socket state and handoff | Local workerd. Reconstruction tested separately from hosted eviction. No deployment |
 | MR12 · Worker traffic budgets | [Implementation](https://github.com/mixedbits/mente-relay/commit/fb9ab4d4203ece8947876105ce9d0e38717cd2b2) · `npm run test:traffic` transfers an encrypted figure while grading an answer, then checks stalled delivery. `npm test` covers reconnects, wake and room isolation | Provisional local limits. Measurements exclude hosted latency and billing |
 | MR13 · Revocation and rotation | [Implementation](https://github.com/mixedbits/mente-relay/commit/388f85cc4199bd7b9dce21594bbde49e91235da5) · `node --test revocation.test.ts` covers overlap, removal, withdrawal and retirement. `npm test` checks wake and issuer cutover | Local Worker only. [Timing observations](PROTOCOL.md#worker-revocation-and-rotation-mr13) include a delayed proof close |
+| MR14 · Operational controls | [Implementation](https://github.com/mixedbits/mente-relay/commit/971033de82c783e228a434c574f660457e23a950) · `npm test` exercises admission pause, stop, wake, reopen and fixed counters. [Recovery procedure](OPERATIONS.md) | Local simulation. Proof close issued within milliseconds, client observed about ten seconds later. Hosted propagation and provider logging remain unverified |
 
 ## A. One authenticated local lesson
 
@@ -38,18 +39,14 @@
 
 Build and test locally until MR23. Keep the admission logic portable. Never deploy the Node test issuer or disposable ticket adapter.
 
-### MR14
+### MR15
 
-**Ready · Operational controls.** Requires MR12 and MR13. Use synthetic data and the loopback Worker.
+**Ready · Repeatable measurements.** Requires MR09. Start with the authenticated lesson and traffic checks. Keep both hosting candidates on the same synthetic workload and avoid any deployment.
 
-- [ ] Block new admissions while keeping existing authorized channels usable. Test reopening.
-- [ ] Stop active and sleeping rooms independently of admission. Check queued events, delayed proofs and wake. Investigate the MR13 proof close delay and measure enforcement separately from client closure.
-- [ ] Verify aggregate-only metrics and log redaction across success, refusal and failure paths.
-- [ ] Document bounded retries, rollback and recovery without restoring withdrawn passes or retired rooms.
-
-| ID | Depends on | Work and acceptance check |
-| --- | --- | --- |
-| MR15 | MR09 | **Repeatable measurements.** Add a synthetic trace runner for idle sockets, bursts, reconnects and interrupted streams. Report latency percentiles, frames, bytes and duplicate outcomes. Feed the same trace to both hosting candidates. |
+- [ ] Define a repeatable trace of idle sockets, bursts, reconnects and interrupted streams.
+- [ ] Replay the same trace against both candidates. Record runtime versions, sample counts and workload settings.
+- [ ] Report latency percentiles, frames, bytes, duplicate submissions and duplicate grading outcomes. Keep diagnostics aggregate-only.
+- [ ] Document how to reproduce the comparison and distinguish local results from hosted cost and performance.
 
 ## C. Desktop and mobile integration
 
