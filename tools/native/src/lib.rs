@@ -1,0 +1,314 @@
+//! One disposable simulator scan and immediate return. No mobile key persistence.
+#![cfg(unix)]
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use menterelay_channel::snapshot;
+use menterelay_channel::{Device, Mode, Result, Role, pairing::confirmation};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, StreamOwned, pki_types::CertificateDer,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    fmt::Write,
+    io::Read,
+    net::TcpStream,
+    os::unix::fs::{FileTypeExt, OpenOptionsExt},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tungstenite::{Message, WebSocket, client::IntoClientRequest};
+use zeroize::Zeroizing;
+const ORIGIN: &str = "wss://relay.invalid";
+type Socket = WebSocket<StreamOwned<ClientConnection, TcpStream>>;
+
+fn connect(cert: &[u8], token: &[u8]) -> Result<Socket> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(cert.to_vec()))?;
+    #[expect(
+        deprecated,
+        reason = "Ring is used only for disposable loopback simulator TLS"
+    )]
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let mut tls = ClientConnection::new(Arc::new(config), "127.0.0.1".try_into()?)?;
+    let timeout = Duration::from_secs(6);
+    let mut tcp = TcpStream::connect_timeout(&"127.0.0.1:8787".parse()?, timeout)?;
+    tcp.set_read_timeout(Some(timeout))?;
+    tcp.set_write_timeout(Some(timeout))?;
+    while tls.is_handshaking() {
+        tls.complete_io(&mut tcp)?;
+    }
+    if tls
+        .peer_certificates()
+        .and_then(|c| c.first())
+        .map(|c| c.as_ref())
+        != Some(cert)
+    {
+        return Err("Wrong local certificate".into());
+    }
+    let mut request = "wss://127.0.0.1:8787/".into_client_request()?;
+    let mut auth = Zeroizing::new(String::from("Bearer "));
+    for b in token {
+        write!(auth, "{b:02x}")?;
+    }
+    request.headers_mut().insert("Authorization", auth.parse()?);
+    request
+        .headers_mut()
+        .insert("Sec-WebSocket-Protocol", "menterelay.v1".parse()?);
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(16384))
+        .max_frame_size(Some(16384));
+    let (socket, reply) =
+        tungstenite::client::client_with_config(request, StreamOwned::new(tls, tcp), Some(config))
+            .map_err(|_| "Admission denied")?;
+    if reply
+        .headers()
+        .get("Sec-WebSocket-Protocol")
+        .is_none_or(|p| p != "menterelay.v1")
+    {
+        return Err("Protocol mismatch".into());
+    }
+    Ok(socket)
+}
+
+fn receive(s: &mut Socket, prefix: &[u8]) -> Result<Vec<u8>> {
+    let Message::Binary(bytes) = s.read()? else {
+        return Err("Expected binary".into());
+    };
+    Ok(bytes.strip_prefix(prefix).ok_or("Wrong frame")?.to_vec())
+}
+fn send(s: &mut Socket, op: u8, id: &[u8], data: &[u8]) -> Result<()> {
+    s.send(Message::Binary([&[op], id, data].concat().into()))?;
+    Ok(())
+}
+fn verify(envelope: &[u8], role: u8, channel: &[u8; 32]) -> Result<()> {
+    if envelope.len() != 372
+        || envelope[..2] != [1, 1]
+        || envelope[162..164] != [1, role]
+        || envelope[2..18] != envelope[164..180]
+        || envelope[66..98] != Sha256::digest(ORIGIN)[..]
+        || envelope[228..260] != envelope[66..98]
+        || envelope[196..228] != Sha256::digest(&envelope[18..50])[..]
+        || envelope[260..292] != *channel
+    {
+        return Err("Invalid context".into());
+    }
+    let label: &[u8] = match role {
+        2 => b"menterelay/v1/invitation\0",
+        3 => b"menterelay/v1/phone-pass\0",
+        _ => return Err("Wrong role".into()),
+    };
+    let key = VerifyingKey::from_bytes(envelope[18..50].try_into()?)?;
+    key.verify_strict(
+        &[label, &envelope[162..308]].concat(),
+        &Signature::from_slice(&envelope[308..])?,
+    )?;
+    Ok(())
+}
+fn fetch(dir: &Path) -> Result<Vec<u8>> {
+    let path = dir.join("simulator.pipe");
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&path)?;
+    if !pipe.metadata()?.file_type().is_fifo() {
+        return Err("Wrong provisioning source".into());
+    }
+    let mut scan = Zeroizing::new([0u8; 436]);
+    let start = Instant::now();
+    let mut offset = 0;
+    while offset < scan.len() {
+        if start.elapsed() > Duration::from_secs(10) {
+            return Err("Scan expired".into());
+        }
+        match pipe.read(&mut scan[offset..]) {
+            Ok(0) => (),
+            Ok(n) => {
+                offset += n;
+                continue;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e.into()),
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    drop(pipe);
+    std::fs::remove_file(path)?;
+    let cert = std::fs::read(dir.join("simulator.der"))?;
+    let invite = &scan[..372];
+    let desktop: [u8; 32] = scan[372..404].try_into()?;
+    verify(invite, 2, &Sha256::digest(desktop).into())?;
+    let room = invite[196..228].try_into()?;
+    let id = &invite[180..196];
+    let device = Device::generate()?;
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *seed)?;
+    let key = SigningKey::from_bytes(&seed);
+    let mut ws = connect(&cert, invite)?;
+    if !receive(&mut ws, &[5])?.is_empty() {
+        return Err("Bad scan".into());
+    }
+    let mut pair = device.start(
+        Role::Phone { desktop },
+        Mode::Pair {
+            invitation: id.try_into()?,
+            secret: scan[404..].try_into()?,
+        },
+        room,
+        ORIGIN,
+    )?;
+    send(&mut ws, 6, id, &pair.send()?)?;
+    let prefix = [&[6u8][..], id].concat();
+    pair.receive(&receive(&mut ws, &prefix)?)?;
+    send(&mut ws, 6, id, &pair.send()?)?;
+    let (_, hash) = pair.pairing_peer()?;
+    let mut paired = pair.finish(&desktop)?;
+    send(
+        &mut ws,
+        6,
+        id,
+        &paired.seal(&confirmation(&hash, &device.public, &key))?,
+    )?;
+    let grant = Zeroizing::new(paired.open(&receive(&mut ws, &prefix)?)?);
+    verify(&grant, 3, key.verifying_key().as_bytes())?;
+    if grant[..162] != invite[..162] {
+        return Err("Parent mismatch".into());
+    }
+    drop(ws);
+    let mut ws = connect(&cert, &grant)?;
+    let nonce = receive(&mut ws, &[])?;
+    if nonce.len() != 32 {
+        return Err("Wrong nonce".into());
+    }
+    let challenge = [
+        b"menterelay/v1/phone-proof\0".as_slice(),
+        &grant[162..308],
+        &nonce,
+    ]
+    .concat();
+    ws.send(Message::Binary(
+        key.sign(&challenge).to_bytes().to_vec().into(),
+    ))?;
+    let id: [u8; 16] = receive(&mut ws, &[9])?.as_slice().try_into()?;
+    let mut hs = device.start(Role::Phone { desktop }, Mode::Resume, room, ORIGIN)?;
+    send(&mut ws, 10, &id, &hs.send()?)?;
+    hs.receive(&receive(&mut ws, &[&[10u8][..], &id].concat())?)?;
+    let mut channel = hs.finish(&desktop)?;
+    send(
+        &mut ws,
+        10,
+        &id,
+        &channel.seal(&[id.as_slice(), key.verifying_key().as_bytes()].concat())?,
+    )?;
+    if channel.open(&receive(&mut ws, &[&[11u8][..], &id].concat())?)? != id {
+        return Err("Return rejected".into());
+    }
+    send(&mut ws, 16, &id, &channel.seal(b"library-v1")?)?;
+    let control = [&[16u8][..], &id].concat();
+    let bulk = [&[17u8][..], &id].concat();
+    let size = snapshot::length(&channel.open(&receive(&mut ws, &control)?)?)?;
+    let mut json = Vec::with_capacity(size);
+    for i in 0..size.div_ceil(snapshot::CHUNK) {
+        let part = channel.open(&receive(&mut ws, &bulk)?)?;
+        snapshot::append(&mut json, size, &part)?;
+        send(&mut ws, 18, &id, &(i as u32 + 2).to_be_bytes())?;
+    }
+    if channel.open(&receive(&mut ws, &control)?)? != b"done" {
+        return Err("Incomplete snapshot".into());
+    }
+    Ok(json)
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_mixedbits_openmente_mobile_NativeRelay_fetch(
+    mut env: jni::JNIEnv,
+    _: jni::objects::JObject,
+    directory: jni::objects::JString,
+) -> jni::sys::jbyteArray {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let path: String = env.get_string(&directory).ok()?.into();
+        let bytes = fetch(Path::new(&path)).ok()?;
+        Some(env.byte_array_from_slice(&bytes).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// The caller supplies a valid NUL-terminated cache path and a writable capacity-byte output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn om_simulator_library(
+    directory: *const libc::c_char,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    if directory.is_null() || output.is_null() {
+        return 0;
+    }
+    std::panic::catch_unwind(|| {
+        let path = unsafe { std::ffi::CStr::from_ptr(directory) }
+            .to_str()
+            .ok()?;
+        let data = fetch(Path::new(path)).ok()?;
+        if data.len() > capacity {
+            return None;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), output, data.len()) };
+        Some(data.len())
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitation_binds_context_and_signature() {
+        let mut seed = Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *seed).unwrap();
+        let signer = SigningKey::from_bytes(&seed);
+        let mut bytes = [0u8; 372];
+        bytes[..2].copy_from_slice(&[1, 1]);
+        bytes[18..50].copy_from_slice(signer.verifying_key().as_bytes());
+        bytes[66..98].copy_from_slice(&Sha256::digest(ORIGIN));
+        bytes[162..164].copy_from_slice(&[1, 2]);
+        bytes[196..228].copy_from_slice(&Sha256::digest(signer.verifying_key().as_bytes()));
+        bytes[228..260].copy_from_slice(&Sha256::digest(ORIGIN));
+        let channel = Device::generate().unwrap().public;
+        bytes[260..292].copy_from_slice(&channel);
+        let sig =
+            signer.sign(&[b"menterelay/v1/invitation\0".as_slice(), &bytes[162..308]].concat());
+        bytes[308..].copy_from_slice(&sig.to_bytes());
+        verify(&bytes, 2, &channel).unwrap();
+        assert!(verify(&bytes, 3, &channel).is_err());
+        assert!(verify(&bytes, 2, &[0; 32]).is_err());
+        assert!(verify(&bytes[..371], 2, &channel).is_err());
+        for offset in [2, 66, 180, 308] {
+            let mut altered = bytes;
+            altered[offset] ^= 1;
+            assert!(verify(&altered, 2, &channel).is_err());
+        }
+    }
+
+    #[test]
+    fn no_file_based_pairing() {
+        let dir = std::env::temp_dir().join(format!("relay-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("simulator.pipe");
+        std::fs::write(&path, []).unwrap();
+        assert_eq!(
+            fetch(&dir).unwrap_err().to_string(),
+            "Wrong provisioning source"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

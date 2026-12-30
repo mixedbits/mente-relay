@@ -27,6 +27,8 @@ function identity() {
       "subjectAltName=IP:127.0.0.1",
       "-addext",
       "extendedKeyUsage=serverAuth",
+      "-addext",
+      "basicConstraints=critical,CA:FALSE",
     ],
     { timeout: 10000 },
   );

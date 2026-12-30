@@ -253,8 +253,25 @@ Protocol self-review. Keep the private TLS key in memory, regenerate on restart 
 
 ### Native simulator class preview (MR16)
 
-Opt in locally by naming a simulator in the desktop development command. This authorizes one synthetic learner and one scan on that simulator. No access to personal workspaces. The desktop passes the v1 invitation envelope (372 bytes), desktop channel public key (32 bytes) and invitation secret (32 bytes) through an app-private, single-use pipe in place of a QR scan. No bearer in arguments, files or diagnostics. Keep the TLS certificate provisioned separately. Do not ship this transport in release apps.
+Opt in locally by naming a simulator in the desktop development command. This authorizes one scan and defaults to a synthetic learner. Owner-authorized local reads use the separate gateway export below. The desktop passes the v1 invitation envelope (372 bytes), desktop channel public key (32 bytes) and invitation secret (32 bytes) through an app-private, single-use pipe in place of a QR scan. No bearer in arguments, files or diagnostics. Keep the TLS certificate provisioned separately. Do not ship this transport in release apps.
 
-Use the existing signed scan, empty Noise handshake, encrypted phone confirmation and sealed grant. Close the pairing socket. Return with a fresh proof, Noise IK handshake and channel ID confirmation. Only after desktop acceptance may the phone send one sealed opcode 16 request containing the ASCII bytes classes-v1. Reply once with at most 350 UTF-8 bytes of JSON containing a synthetic course, title, goal, explanation, question and answer. Reject other requests, identities, contexts and frame sizes. Discard all device and session material at the end. This preview exercises pairing and immediate return, without persistent trust or submissions.
+Use the existing signed scan, empty Noise handshake, encrypted phone confirmation and sealed grant. Close the pairing socket. Return with a fresh proof, Noise IK handshake and channel ID confirmation. Only after desktop acceptance may the phone request the snapshot below. The earlier single-frame classes-v1 request is retired. Discard all device and session material at the end. This preview exercises pairing and immediate return, without persistent trust or submissions.
 
 Self-review. Each target gets an independent desktop identity and room. A failed scan or resume requires a fresh desktop command. A delayed or failed preview must leave the sample UI usable. Production pairing requires separate learner approval and native key storage.
+
+### Simulator lesson snapshot (MR18 / MR20)
+
+Opt-in debug endpoints only. After authenticated return, the phone sends
+`library-v1` in an encrypted type 16 frame. The desktop replies on 16 with
+an encrypted four-byte unsigned big-endian length (1 through 1048576).
+It sends exactly that many UTF-8 JSON bytes on encrypted type 17 frames,
+16351 plaintext bytes each except the final remainder. After each frame the
+phone returns the cumulative packet count on 18, starting at 2 (the length
+counts). The desktop sends an encrypted 16 terminator `done` after the last
+credit. Reject bad sizes, channel IDs, credits, missing terminators, timeout
+or authentication failure. Never display partial data. A snapshot is either
+one legacy lesson object or a version 1 library of course and lesson rows.
+Both simulator clients must be rebuilt together. No new Worker messages or
+production admission paths. Existing non-native clients are unchanged.
+
+For a local read the launcher requests a random, per-launch learner and workspace binding from the desktop gateway over a private pipe. This value stays off the relay network. The gateway checks it in a read-only transaction and again before returning the export. A separate watcher ends the entire local run if the selection changes. This mechanism is for debugging on a single owner's machine. It does not replace desktop confirmation or durable device identity.

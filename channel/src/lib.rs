@@ -1,6 +1,7 @@
 //! Endpoint channel shared by the simulated devices. Identity storage belongs to the host.
 pub mod admission;
 pub mod pairing;
+pub mod snapshot;
 
 use snow::{Builder, HandshakeState, TransportState};
 use zeroize::Zeroizing;
