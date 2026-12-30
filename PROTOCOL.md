@@ -179,3 +179,11 @@ Pin the issuer verification key and an explicit withdrawal list in trusted confi
 Protocol self-review. A valid signature permits a room lookup only. Challenges, device authorization and invitation consumption still belong to the room. The local test binds a counting substitute. MR11 supplies the room lifecycle. Deployment stays disabled.
 
 Implementation self-review. The Worker reads a canonical WSS origin, the 32-byte issuer public key in lowercase hex and a list of withdrawn 16-byte parent IDs in lowercase hex. It caches only the public verification key and rereads withdrawals for each request. The runtime test rotates the issuer, changes the withdrawal list, checks role-specific lifetime bounds and verifies that injected routing headers are stripped. Its substitute room returns 204 to signal a successful lookup without accepting a socket. This check does not exercise a deployed edge or room.
+
+### Hibernating room (MR11)
+
+The local Worker uses the same v1 frames and deadlines. The edge routes by signed desktop identity and the room independently verifies the envelope. A pending socket stores only public proof inputs, routing metadata and its deadline until proof is consumed. Discard proof inputs on activation. Live sockets carry the current desktop generation, expiry, public device registrations and channel IDs as applicable. Never attach a bearer, pairing secret, private key, transport packet, learner or receipt. A room wake reconstructs routing from accepted sockets. A desktop disconnect invalidates its generation.
+
+Use one alarm for the earliest outstanding deadline. Recheck deadlines on incoming traffic even if the alarm runs late. Pending proof gets ten seconds and a proven return gets fifteen seconds for desktop confirmation. Fail closed on invalid frames or an expired service pass. Socket attachments are bounded. The local adapter limits unexpired invitation IDs per desktop and retains only one pending scan and one pending return.
+
+Protocol self-review covered replay after wake, stale socket closes, unconfirmed transport and timeout without traffic. A wake preserves live sockets. A process restart requires reconnect. The local test maps loopback HTTP to a fixed synthetic HTTPS origin only in its test entry point. The normal Worker still requires its configured secure origin.
