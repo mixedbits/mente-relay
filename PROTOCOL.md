@@ -214,3 +214,17 @@ Protocol self-review. A stalled transfer cannot spend the small packet slots or 
 Implementation self-review. The Worker persists one counter record per room. It charges each upgrade and reserves message capacity in blocks of 32 and byte capacity in blocks of 65,536, capped at the remaining allowance. Socket counters and channel credits live in attachments. Promotion preserves the sender’s counters. A new minute resets rate allowances without acknowledging outstanding packets. A socket can have at most 65,536 bytes of bulk and 3,240 bytes of small data awaiting acknowledgement per direction. The Node reference adapter keeps its original short-message protocol.
 
 The local transfer check measures time from the first chunk through the final cumulative acknowledgement, and separately from answer submission through desktop grading. It verifies the figure and grade, then checks the no-ack cutoff. Repeated connections and a second room exercise isolation in the local runtime. Production tuning, including the effect of cold wake and minute boundaries, requires hosted measurements.
+
+### Worker revocation and rotation (MR13)
+
+Worker v1 adds three binary controls from the proven desktop. Older adapters close on unsupported controls. Do not enable these controls on the Node reference adapter. Apply desktop trust changes locally first. A refusal or disconnect never authorizes deletion of endpoint keys.
+
+- Send 19 plus a 32-byte phone signing key to deny that key for this room. Cancel matching proofs, pending handoffs and active channels with 4003. Remove authorization even across desktop replacement. Registration of a denied key returns byte 0. Pair again with a new key.
+- Send 20 alone to permanently retire the desktop room. Deny every later upgrade with 403, including a newly issued pass for that desktop identity. Start over with a fresh desktop identity and fresh pairing.
+- Send 21 plus a 16-byte parent ID for emergency withdrawal within this room. Drop that pass and all descendants with 4003. Withdrawing the connected desktop also ends its dependent channels. Keep the issuer withdrawal list updated for rejection before routing.
+
+Persist denials before acknowledging with the single opcode byte. For retirement or self-withdrawal send the acknowledgement before closing the desktop. Repeated denials are idempotent. Store at most 64 distinct phone key digests and 64 parent IDs per room. At capacity return 0 for a new entry and retire the room to reset trust. Malformed desktop controls close the sender. A phone cannot issue controls.
+
+Renew by proving a replacement desktop socket and re-registering approved phones. Accept unexpired signed children of either valid parent for the same desktop identity. Invitations still require the live registration fingerprint. Preserve the actual parent on every attachment. Replace the trusted issuer pin to retire the old issuer in one cutover. Roll new passes out before cutover and reconnect afterward.
+
+Protocol self-review. Serialize admission, withdrawal and forwarding. Load durable denials on wake before using attachments. Acknowledged denials take effect before the next event and cannot recall bytes already sent. Check the configured issuer and withdrawal list on each admission and room event. Configuration propagation and wake of idle rooms require operational controls in MR14. No public administrative endpoint is added. This step exercises relay enforcement locally. Automatic grant refresh, secure storage and hosted propagation remain unverified.
