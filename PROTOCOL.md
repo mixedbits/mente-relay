@@ -245,7 +245,7 @@ Protocol self-review. A queued event must observe the current room policy before
 
 ### Local simulator transport (MR16 preparation)
 
-The development command wraps the ephemeral loopback Worker in a loopback-only TLS listener on port 8787. Only the simulator harness accepts GET /ready with no query or body. It returns an empty 204 with X-MenteRelay: v1 and Cache-Control: no-store. The local Android emulator uses its host alias 10.0.2.2. iOS Simulator uses 127.0.0.1. Both use a fresh per-run public certificate provisioned out of band. Do not change system trust or allow cleartext in mobile builds.
+The development command wraps the ephemeral loopback Worker in a loopback-only TLS listener on port 8787. Only the simulator harness accepts GET /ready with no query or body. It returns an empty 204 with X-MenteRelay: v1 and Cache-Control: no-store. Both simulators use 127.0.0.1. The Android emulator requires an adb reverse mapping on port 8787. Both use a fresh per-run public certificate provisioned out of band. Do not change system trust or allow cleartext in mobile builds.
 
 The check confirms reachability of the local Worker only. It conveys no pass, learner information, pairing state or authorization. WebSocket upgrades retain all v1 checks and the synthetic local audience. A missing or stale certificate, wrong response or timeout means unavailable. Only a new successful check may show availability. No new route exists on the deployed Worker entry point.
 

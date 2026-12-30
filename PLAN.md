@@ -54,7 +54,7 @@ These tickets need client work. Keep shared wire definitions and interoperabilit
 
 | ID | Depends on | Work and acceptance check |
 | --- | --- | --- |
-| MR16 | MR04 | **Shared Rust bindings.** Run pairing and resume from the desktop shell, Swift and Kotlin on physical targets. Verify mismatched context fails. Keep private key material inside the native boundary. |
+| MR16 | MR04 | **Shared Rust bindings.** [Simulator transport](README.md#run-the-local-simulator-relay) is available for development. Native pairing remains open. Run pairing and resume from the desktop shell, Swift and Kotlin on physical targets. Verify mismatched context fails. Keep private key material inside the native boundary. |
 | MR17 | MR16 | **Device storage and recovery.** Verify platform storage, backup exclusions and installation identity. Simulate reinstall, restore, reset and lost phone. Require fresh confirmation when trust cannot be established. |
 | MR18 | MR09 | **Desktop mobile API.** Limit requests to listing classes, fetching a lesson, asking, submitting and resuming. Test every operation with another learner’s IDs. A learner switch stops streams and clears private views. |
 | MR19 | MR18 | **Durable outcomes.** Persist operation IDs and revision checks for answers and tutor asks. Race desktop and phone submissions, restart after commit and drop replies. Recover one result. Surface unknown provider outcomes without automatic paid retries. |
