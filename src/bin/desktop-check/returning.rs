@@ -20,9 +20,9 @@ pub struct Session {
 }
 
 pub struct Link {
-    id: [u8; 16],
-    handset: menterelay_lab::Channel,
-    computer: menterelay_lab::Channel,
+    pub(super) id: [u8; 16],
+    pub(super) handset: menterelay_lab::Channel,
+    pub(super) computer: menterelay_lab::Channel,
 }
 
 impl Session {

@@ -69,6 +69,12 @@ The pinned development tools are `workerd` for the runtime and `esbuild` for its
 
 The [runtime harness](worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
 
+### Traffic limits and figure transfer
+
+Run `npm run test:traffic` for a single local measurement through the Worker. A simulated desktop sends a 512 KiB SVG in encrypted chunks. After sending four chunks, the phone submits an answer before reading the figure. The check verifies the grade, compares the received SVG byte for byte, then stops acknowledging chunks to check the cutoff. Timings include local scheduling and encryption and do not predict hosted latency.
+
+The [Worker limits](PROTOCOL.md#worker-traffic-limits-mr12) apply per socket and per desktop room. Reconnects share the room allowance. The relay stores counters instead of queued figure payloads. Run `node --test traffic.test.ts` after installation to exercise window resets, repeated desktop replacement and isolation between rooms.
+
 ## Release readiness
 
 The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

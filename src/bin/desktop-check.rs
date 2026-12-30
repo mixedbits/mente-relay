@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 
 #[path = "desktop-check/returning.rs"]
 mod returning;
+#[path = "desktop-check/traffic.rs"]
+mod traffic;
 
 type Socket = tungstenite::WebSocket<TcpStream>;
 
@@ -78,7 +80,8 @@ fn run() -> menterelay_lab::Result<()> {
     let handoff = mode_arg.as_deref() == Some("--handoff");
     let conflict = mode_arg.as_deref() == Some("--test-conflict");
     let lesson = conflict || mode_arg.as_deref() == Some("--lesson");
-    let returning = lesson || handoff || mode_arg.as_deref() == Some("--return");
+    let measure = mode_arg.as_deref() == Some("--traffic");
+    let returning = measure || lesson || handoff || mode_arg.as_deref() == Some("--return");
     let pairing = returning || mode_arg.as_deref() == Some("--pair");
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
@@ -298,6 +301,13 @@ fn run() -> menterelay_lab::Result<()> {
                 }
                 if !accepted {
                     return Err("Initial return refused".into());
+                }
+                if measure {
+                    return traffic::measure(
+                        session.link.as_mut().ok_or("Missing session")?,
+                        &mut ws,
+                        &mut reconnect,
+                    );
                 }
                 if lesson {
                     use menterelay_lab::exercise::{Exercise, QUESTION};

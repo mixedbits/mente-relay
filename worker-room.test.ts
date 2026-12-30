@@ -58,6 +58,7 @@ test("a fresh room instance restores routing using only attached metadata", asyn
     return socket;
   }
   let next: number | null = null;
+  const store = new Map<string, unknown>();
   const ctx: RoomState = {
     acceptWebSocket() {
       throw new Error("unexpected upgrade");
@@ -65,6 +66,12 @@ test("a fresh room instance restores routing using only attached metadata", asyn
     getWebSockets: () => sockets,
     blockConcurrencyWhile: (fn) => fn(),
     storage: {
+      async get<T>(key: string) {
+        return structuredClone(store.get(key)) as T | undefined;
+      },
+      async put<T>(key: string, value: T) {
+        store.set(key, structuredClone(value));
+      },
       async getAlarm() {
         return next;
       },
@@ -111,6 +118,21 @@ test("a fresh room instance restores routing using only attached metadata", asyn
   await new RelayRoom(ctx, env).webSocketMessage(phone, frame.buffer);
   await new RelayRoom(ctx, env).webSocketMessage(desktop, frame.buffer);
   assert.equal(delivered.length, 2);
+  // Flow credits must not be replenished just because the object woke up.
+  const bulk = frame.slice();
+  bulk[0] = 17;
+  for (let i = 0; i < 4; i++) await new RelayRoom(ctx, env).webSocketMessage(desktop, bulk.buffer);
+  assert.equal(delivered.length, 6);
+  const ack = new Uint8Array(21);
+  ack[0] = 18;
+  ack[20] = 5;
+  await new RelayRoom(ctx, env).webSocketMessage(phone, ack.buffer);
+  await new RelayRoom(ctx, env).webSocketMessage(phone, ack.buffer);
+  assert.equal(delivered.length, 7);
+  const state = phone.deserializeAttachment();
+  assert.ok(state?.kind === "active");
+  assert.equal(state.flow?.toPhone.acked, 5);
+  assert.equal(state.usage?.messages, 3);
   env.WITHDRAWN.push("parent");
   await new RelayRoom(ctx, env).alarm();
   assert.equal(phone.readyState, 3);
