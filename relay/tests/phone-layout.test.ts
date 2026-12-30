@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 function lines(file: string) {
-  return readFileSync(new URL("./fixtures/" + file, import.meta.url), "utf8")
+  return readFileSync(new URL("../../fixtures/" + file, import.meta.url), "utf8")
     .trim()
     .split("\n");
 }

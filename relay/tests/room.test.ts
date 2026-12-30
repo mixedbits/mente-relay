@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { protocol, startLab } from "./room.ts";
+import { protocol, startLab } from "../local/room.ts";
 
 async function fixture(t: import("node:test").TestContext) {
   const lab = await startLab();

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
-import { hex } from "./admission.ts";
+import { hex } from "../src/admission.ts";
 
 export async function listenWorker(issuer: CryptoKey) {
   const origin = "wss://relay.invalid";
@@ -17,7 +17,7 @@ export async function listenWorker(issuer: CryptoKey) {
     config,
     JSON.stringify({
       name: "relay-local",
-      main: "../../worker-loopback.ts",
+      main: "../../relay/local/worker-loopback.ts",
       compatibility_date: "2026-12-01",
       vars: {
         RELAY_MODE: "open",

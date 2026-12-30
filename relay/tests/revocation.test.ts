@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { proofInput, protocol } from "./admission.ts";
-import { newIdentity } from "./fixture-issuer.ts";
-import { fixture, phoneFor } from "./fixture-phone.ts";
-import { listenWorker } from "./worker-harness.ts";
+import { proofInput, protocol } from "../src/admission.ts";
+import { newIdentity } from "../local/fixture-issuer.ts";
+import { fixture, phoneFor } from "../local/fixture-phone.ts";
+import { listenWorker } from "../local/worker-harness.ts";
 
 type Desktop = Awaited<ReturnType<typeof fixture>>;
 type Phone = Awaited<ReturnType<typeof phoneFor>>;

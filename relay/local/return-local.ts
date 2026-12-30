@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
-import { deadlineMs, type verifyGrant } from "./admission.ts";
+import { deadlineMs, type verifyGrant } from "../src/admission.ts";
 
 type Grant = NonNullable<Awaited<ReturnType<typeof verifyGrant>>>;
 type Session = {

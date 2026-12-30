@@ -12,7 +12,7 @@ test("secret guard checks staged content and reports paths without values", t =>
   const env = {...process.env};
   for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
   const git = (...args:string[]) => execFileSync("git", args, {cwd, env, stdio:"ignore"});
-  const script = fileURLToPath(new URL("./check-secrets.ts", import.meta.url));
+  const script = fileURLToPath(new URL("../../scripts/check-secrets.ts", import.meta.url));
   const check = () => spawnSync(process.execPath, [script], {cwd, env, encoding:"utf8"});
   git("init");
   writeFileSync(join(cwd, "notes.md"), "No credentials.");

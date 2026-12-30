@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import { admitDesktop, proofLabel, protocol } from "./admission.ts";
-import { listenLocal } from "./admission-local.ts";
-import { issue, newIdentity } from "./fixture-issuer.ts";
+import { admitDesktop, proofLabel, protocol } from "../src/admission.ts";
+import { listenLocal } from "../local/admission-local.ts";
+import { issue, newIdentity } from "../local/fixture-issuer.ts";
 
 async function identities() {
   const issuer = await newIdentity();
