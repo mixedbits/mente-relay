@@ -75,6 +75,12 @@ Run `npm run test:traffic` for a single local measurement through the Worker. A 
 
 The [Worker limits](PROTOCOL.md#worker-traffic-limits-mr12) apply per socket and per desktop room. Reconnects share the room allowance. The relay stores counters instead of queued figure payloads. Run `node --test traffic.test.ts` after installation to exercise window resets, repeated desktop replacement and isolation between rooms.
 
+### Revoke a phone or reset a room
+
+Run `node --test revocation.test.ts` for a local Worker exercise with two phones and a second desktop. It renews the first desktop pass, removes one phone while it has three open sockets, withdraws the older pass and retires the room. It checks that the other phone can reuse its local key with a refreshed grant and the unrelated desktop remains online.
+
+The [Worker controls](PROTOCOL.md#worker-revocation-and-rotation-mr13) require a proven desktop. The room stores bounded denial records across wake. Treat them as private operational data. Only the desktop decides who may study. The exercise uses synthetic frames and reports local timings. Client integration and hosted enforcement are pending.
+
 ## Release readiness
 
 The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
