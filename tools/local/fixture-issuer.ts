@@ -1,5 +1,5 @@
 // Test issuer only. No keys are loaded or persisted.
-import { digest, hex, passLabel } from "../src/admission.ts";
+import { digest, hex, passLabel } from "../../relay/src/admission.ts";
 export const newIdentity = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
 export async function issue(
   issuer: CryptoKey,

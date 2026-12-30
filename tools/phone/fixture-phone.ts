@@ -1,5 +1,5 @@
-import { digest, grantLabel, invitationLabel } from "../src/admission.ts";
-import { issue, newIdentity } from "./fixture-issuer.ts";
+import { digest, grantLabel, invitationLabel } from "../../relay/src/admission.ts";
+import { issue, newIdentity } from "../local/fixture-issuer.ts";
 
 export async function fixture(issuer: CryptoKey, origin: string, now: number, identity?: CryptoKeyPair) {
   const key = identity ?? (await newIdentity());

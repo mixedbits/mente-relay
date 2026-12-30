@@ -1,6 +1,6 @@
 // Local runtime fixture only. Never use this HTTP origin adapter for deployment.
-import worker, { type Bindings } from "../src/worker.ts";
-import { RelayRoom } from "../src/worker-room.ts";
+import worker, { type Bindings } from "../../relay/src/worker.ts";
+import { RelayRoom } from "../../relay/src/worker-room.ts";
 
 export class LocalRoom extends RelayRoom {
   protected count(event: "scans" | "returns" | "packets" | "proofStops") {

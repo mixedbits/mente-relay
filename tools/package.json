@@ -1,0 +1,12 @@
+{
+  "name": "@menterelay/tools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "workerd": "1.20261217.1"
+  }
+}

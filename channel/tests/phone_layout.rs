@@ -37,11 +37,11 @@ fn matches(body: &[u8], parent: &[u8], role: u8, now: u64, binding: &[u8]) -> bo
 
 #[test]
 fn phone_v1_unsigned_layouts() {
-    let parent = bytes(include_str!("../fixtures/desktop-v1.txt"), "body");
-    let sample = include_str!("../fixtures/phone-v1.txt");
+    let parent = bytes(include_str!("../../fixtures/desktop-v1.txt"), "body");
+    let sample = include_str!("../../fixtures/phone-v1.txt");
     let channel = Sha256::digest(bytes(sample, "channel"));
     let phone = bytes(sample, "phone");
-    for line in include_str!("../fixtures/phone-cases.txt")
+    for line in include_str!("../../fixtures/phone-cases.txt")
         .lines()
         .filter(|s| !s.starts_with('#'))
     {

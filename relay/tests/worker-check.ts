@@ -1,6 +1,6 @@
 import worker, { type Bindings } from "../src/worker.ts";
 import { digest, grantLabel, hex, invitationLabel, protocol } from "../src/admission.ts";
-import { issue, newIdentity } from "../local/fixture-issuer.ts";
+import { issue, newIdentity } from "../../tools/local/fixture-issuer.ts";
 
 const raw = async (key: CryptoKey) => new Uint8Array(await crypto.subtle.exportKey("raw", key));
 function check(ok: boolean, category: string) {

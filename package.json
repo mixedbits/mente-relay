@@ -6,27 +6,26 @@
     "node": ">=24"
   },
   "scripts": {
-    "demo": "cargo build --locked --quiet && node relay/local/lab.ts",
-    "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test relay/tests/*.test.ts && npm run admission && npm run demo -- --drop-receipt && node relay/local/admission-demo.ts --test-approve && node relay/local/admission-demo.ts --test-refuse && node relay/local/admission-demo.ts --test-return && node relay/local/admission-demo.ts --test-handoff && node relay/local/admission-demo.ts --test-cancel && node relay/local/admission-demo.ts --test-decline && node relay/local/admission-demo.ts --test-handoff --worker && node relay/local/admission-demo.ts --test-decline --worker && npm run test:traffic",
+    "demo": "cargo build --locked --quiet && node tools/local/lab.ts",
+    "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test relay/tests/*.test.ts && npm run admission && npm run demo -- --drop-receipt && node tools/local/admission-demo.ts --test-approve && node tools/local/admission-demo.ts --test-refuse && node tools/local/admission-demo.ts --test-return && node tools/local/admission-demo.ts --test-handoff && node tools/local/admission-demo.ts --test-cancel && node tools/local/admission-demo.ts --test-decline && node tools/local/admission-demo.ts --test-handoff --worker && node tools/local/admission-demo.ts --test-decline --worker && npm run test:traffic",
     "check:secrets": "node scripts/check-secrets.ts",
-    "admission": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts",
-    "pair": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts --pair",
-    "return": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts --return",
-    "handoff": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts --handoff",
-    "lesson": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts --lesson",
+    "admission": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts",
+    "pair": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts --pair",
+    "return": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts --return",
+    "handoff": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts --handoff",
+    "lesson": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts --lesson",
     "test:worker": "workerd test relay/tests/worker-check.jsonc",
     "lesson:worker": "npm run lesson -- --worker",
-    "test:room": "cargo build --quiet --locked --bin desktop-check && node --test relay/tests/worker-room.test.ts && node relay/local/admission-demo.ts --test-handoff --worker && node relay/local/admission-demo.ts --test-decline --worker",
-    "test:traffic": "cargo build --locked --quiet --bin desktop-check && node relay/local/admission-demo.ts --test-traffic --worker"
-  },
-  "dependencies": {
-    "ws": "^8.23.4"
+    "test:room": "cargo build --quiet --locked --bin desktop-check && node --test relay/tests/worker-room.test.ts && node tools/local/admission-demo.ts --test-handoff --worker && node tools/local/admission-demo.ts --test-decline --worker",
+    "test:traffic": "cargo build --locked --quiet --bin desktop-check && node tools/local/admission-demo.ts --test-traffic --worker"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
-    "typescript": "^5.9.3",
-    "workerd": "1.20261217.1"
-  }
+    "typescript": "^5.9.3"
+  },
+  "workspaces": [
+    "relay",
+    "tools"
+  ]
 }

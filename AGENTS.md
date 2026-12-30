@@ -4,9 +4,9 @@ Read [SECRETS.md](SECRETS.md), [README.md](README.md) and [the lab protocol](PRO
 
 ## Boundaries
 
-- Rust owns endpoint channel state. Keep pairing and resume behavior in `src/lib.rs` so the desktop and both mobile platforms can eventually share it. Use maintained libraries. Never implement cryptographic primitives here.
-- The TypeScript relay routes opaque binary messages. It must never parse lesson content, call models, grade work or hold endpoint secrets. Keep Node-specific local harness code separate from any future Worker adapter.
-- The desktop owns learner authorization, progress, grading and receipts. The exercise in `src/main.rs` is synthetic. Never connect this harness to real study data.
+- Rust owns endpoint channel state. Keep pairing and resume behavior in `channel/src/lib.rs` so the desktop and both mobile platforms can eventually share it. Use maintained libraries. Never implement cryptographic primitives here.
+- The TypeScript relay routes opaque binary messages. It must never parse lesson content, call models, grade work or hold endpoint secrets. Keep Node-specific local harness code separate from the Worker adapter in `relay/src/`.
+- The desktop owns learner authorization, progress, grading and receipts. The exercise in `tools/desktop/src/main.rs` is synthetic. Never connect this harness to real study data.
 - Keep the lab bound to loopback on an ephemeral port. Local tickets are disposable fixtures. Never enable them in a public listener. Hosting, spending and releases require explicit owner approval.
 
 ## Change workflow

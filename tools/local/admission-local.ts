@@ -11,7 +11,7 @@ import {
   deadlineMs,
   protocol,
   type Policy,
-} from "../src/admission.ts";
+} from "../../relay/src/admission.ts";
 
 export async function listenLocal(issuer: CryptoKey) {
   const server = createServer((_, res) => res.writeHead(404).end());

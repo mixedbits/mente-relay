@@ -1,0 +1,12 @@
+[package]
+name = "menterelay-channel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ed25519-dalek.workspace = true
+getrandom = { workspace = true, features = ["std"] }
+sha2 = "0.10"
+snow = "0.10"
+zeroize.workspace = true

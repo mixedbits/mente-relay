@@ -1,0 +1,12 @@
+[package]
+name = "menterelay-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+menterelay-channel = { path = "../../channel" }
+ed25519-dalek.workspace = true
+getrandom = { workspace = true, features = ["std"] }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+zeroize.workspace = true
