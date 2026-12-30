@@ -1,4 +1,14 @@
 import {
+  RoomBudget,
+  limits,
+  emptyUsage,
+  credit,
+  newFlow,
+  type BudgetStorage,
+  type Usage,
+  type Flow,
+} from "./traffic.ts";
+import {
   deadlineMs,
   hex,
   phoneProofLabel,
@@ -22,14 +32,14 @@ export interface RoomState {
   acceptWebSocket(socket: Peer): void;
   getWebSockets(): Peer[];
   blockConcurrencyWhile<T>(operation: () => Promise<T>): Promise<T>;
-  storage: {
+  storage: BudgetStorage & {
     getAlarm(): Promise<number | null>;
     setAlarm(at: number): Promise<void>;
     deleteAlarm(): Promise<void>;
   };
 }
 
-type Base = { pass: string; expires: number; owner: string };
+type Base = { usage?: Usage; pass: string; expires: number; owner: string };
 type Desktop = Base & {
   kind: "desktop";
   keys: string[];
@@ -50,6 +60,7 @@ type Phone = Base & {
   key: string;
   step: number;
   takeover: boolean;
+  flow?: Flow;
   until: number;
 };
 type Attachment = Desktop | Proof | Scan | Phone;
@@ -60,10 +71,12 @@ const packet = (op: number, id: string) => new Uint8Array([op, ...decode(id)]);
 const deny = () => new Response(null, { status: 403 });
 
 export class RelayRoom {
+  private budget: RoomBudget;
   private ctx: RoomState;
   private env: Bindings;
   constructor(ctx: RoomState, env: Bindings) {
     this.ctx = ctx;
+    this.budget = new RoomBudget(ctx.storage);
     this.env = env;
   }
   protected count(_event: "scans" | "returns" | "packets") {}
@@ -162,9 +175,15 @@ export class RelayRoom {
     const child = parent ? null : await verifyChild(policy, auth, role);
     if (!parent && !child) return deny();
     return this.ctx.blockConcurrencyWhile(async () => {
+      const admitted = await this.budget.admit(Date.now());
       this.sweep();
       const entries = this.live();
-      if (entries.filter((e) => e.state.kind === "proof").length >= 4) return deny();
+      if (
+        !admitted ||
+        entries.length >= limits.sockets ||
+        entries.filter((e) => e.state.kind === "proof").length >= limits.proofs
+      )
+        return new Response(null, { status: 429, headers: { "Cache-Control": "no-store" } });
       const nonce = random(32);
       const until = Date.now() + deadlineMs;
       let response: Response;
@@ -237,7 +256,7 @@ export class RelayRoom {
       return this.drop(socket);
     const entries = this.live();
     const old = entries.find((e) => e.state.kind === "desktop");
-    const base = { owner: s.owner, expires: s.expires, pass: s.pass };
+    const base = { owner: s.owner, expires: s.expires, pass: s.pass, usage: s.usage };
     if (!s.phone) {
       if (old) this.drop(old.socket, 4001);
       socket.serializeAttachment({ ...base, kind: "desktop", keys: [], used: [] });
@@ -325,7 +344,8 @@ export class RelayRoom {
     if (!desk || desk.state.kind !== "desktop") return this.drop(sender);
     const op = data[0];
     const fromDesk = sender === desk.socket;
-    if (fromDesk && ![6, 10, 11, 14, 16].includes(op)) return this.control(sender, desk.state, data, entries);
+    if (fromDesk && ![6, 10, 11, 14, 16, 17, 18].includes(op))
+      return this.control(sender, desk.state, data, entries);
     const id = hex(data.slice(1, 17));
     const target = entries.find(
       (e) => "id" in e.state && e.state.id === id && (fromDesk || e.socket === sender),
@@ -336,9 +356,13 @@ export class RelayRoom {
     const receiver = fromDesk ? socket : desk.socket;
     const size = data.length - 17;
     if (s.kind === "active") {
-      if (op !== 16 || size < 17) return this.drop(socket);
+      s.flow ??= newFlow();
+      const result = credit(s.flow, fromDesk, data);
+      if (result === "duplicate") return;
+      if (result !== "forward") return this.drop(socket, result === "full" ? 4009 : 4002);
+      socket.serializeAttachment(s);
       receiver.send(data);
-      this.count("packets");
+      if (op !== 18) this.count("packets");
       return;
     }
     const scan = s.kind === "scan";
@@ -372,14 +396,32 @@ export class RelayRoom {
       const state = socket.deserializeAttachment();
       if (!state) return;
       try {
-        if (typeof message === "string" || message.byteLength > 405 || message.byteLength === 0)
-          this.drop(socket);
-        else if (state.kind === "proof") await this.prove(socket, state, new Uint8Array(message));
-        else {
+        if (typeof message === "string" || !message.byteLength || message.byteLength > limits.chunk) {
+          this.drop(socket, 4008);
+        } else {
           const data = new Uint8Array(message);
-          this.route(socket, data);
-          // Data packets never extend a deadline. Avoid alarm storage on the hot path.
-          if (data[0] === 16) return;
+          const bulk = data[0] === 17 && (state.kind === "desktop" || state.kind === "active");
+          const now = Date.now();
+          state.usage ??= emptyUsage(now);
+          if (
+            (!bulk && data.length > limits.small) ||
+            !(await this.budget.charge(state.usage, data.length, bulk, now))
+          ) {
+            this.drop(socket, 4008);
+          } else {
+            // A durable reservation may have crossed the admission deadline.
+            if (socket.readyState !== 1 || this.deadline(state) <= Date.now()) {
+              this.sweep();
+              await this.schedule();
+              return;
+            }
+            socket.serializeAttachment(state);
+            if (state.kind === "proof") await this.prove(socket, state, data);
+            else {
+              this.route(socket, data);
+              if (data[0] >= 16 && data[0] <= 18) return;
+            }
+          }
         }
       } catch {
         this.drop(socket);

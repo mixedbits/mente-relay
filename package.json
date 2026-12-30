@@ -7,7 +7,7 @@
   },
   "scripts": {
     "demo": "cargo build --locked --quiet && node lab.ts",
-    "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse && node admission-demo.ts --test-return && node admission-demo.ts --test-handoff && node admission-demo.ts --test-cancel && node admission-demo.ts --test-decline && node admission-demo.ts --test-handoff --worker && node admission-demo.ts --test-decline --worker",
+    "test": "cargo test --locked && tsc --noEmit && npm run test:worker && cargo build --locked --quiet --bin desktop-check && node --test *.test.ts && npm run admission && npm run demo -- --drop-receipt && node admission-demo.ts --test-approve && node admission-demo.ts --test-refuse && node admission-demo.ts --test-return && node admission-demo.ts --test-handoff && node admission-demo.ts --test-cancel && node admission-demo.ts --test-decline && node admission-demo.ts --test-handoff --worker && node admission-demo.ts --test-decline --worker && npm run test:traffic",
     "check:secrets": "node check-secrets.ts",
     "admission": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts",
     "pair": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --pair",
@@ -16,7 +16,8 @@
     "lesson": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --lesson",
     "test:worker": "workerd test worker-check.jsonc",
     "lesson:worker": "npm run lesson -- --worker",
-    "test:room": "cargo build --quiet --locked --bin desktop-check && node --test worker-room.test.ts && node admission-demo.ts --test-handoff --worker && node admission-demo.ts --test-decline --worker"
+    "test:room": "cargo build --quiet --locked --bin desktop-check && node --test worker-room.test.ts && node admission-demo.ts --test-handoff --worker && node admission-demo.ts --test-decline --worker",
+    "test:traffic": "cargo build --locked --quiet --bin desktop-check && node admission-demo.ts --test-traffic --worker"
   },
   "dependencies": {
     "ws": "^8.23.4"

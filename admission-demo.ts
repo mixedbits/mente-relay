@@ -9,7 +9,8 @@ const worker = process.argv.includes("--worker");
 const handoff = ["--handoff", "--test-handoff", "--test-decline", "--test-cancel"].includes(mode);
 const conflict = mode === "--test-conflict";
 const lesson = conflict || ["--lesson", "--test-lesson", "--test-retry"].includes(mode);
-const returning = lesson || handoff || mode === "--return" || mode === "--test-return";
+const traffic = mode === "--test-traffic";
+const returning = traffic || lesson || handoff || mode === "--return" || mode === "--test-return";
 const pairing = returning || mode === "--pair" || mode === "--test-approve" || mode === "--test-refuse";
 const issuer = await newIdentity();
 const server = worker
@@ -19,6 +20,7 @@ async function run() {
   try {
     function clientOptions() {
       if (conflict) return ["--test-conflict"];
+      if (traffic) return ["--traffic"];
       if (lesson) return ["--lesson"];
       if (handoff) return ["--handoff"];
       if (returning) return ["--return"];
@@ -128,6 +130,20 @@ async function run() {
               mode !== "--test-refuse",
             )
           ) {
+            if (traffic) {
+              const result = (await lines.next()).value ?? "";
+              const metrics = /^traffic (\d+) (\d+)$/.exec(result);
+              if (!metrics || (await done)[0] !== 0) throw new Error("Traffic check failed");
+              console.log(
+                "512 KiB encrypted figure verified in " +
+                  metrics[2] +
+                  " µs. Foreground answer graded in " +
+                  metrics[1] +
+                  " µs.",
+              );
+              console.log("Stalled phone received four 16 KiB chunks. The fifth closed the channel.");
+              return;
+            }
             if (lesson) {
               await runLesson();
               return;
