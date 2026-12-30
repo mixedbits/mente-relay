@@ -190,3 +190,22 @@ Protocol self-review covered replay after wake, stale socket closes, unconfirmed
 
 
 Implementation self-review. The room caps pending proofs at four and retains up to sixteen unexpired invitation IDs per desktop. Fresh room instances discard obsolete desktop generations and unregistered phone sessions before routing. An alarm expires silent proofs even with no incoming messages. The test suite exercises a real local alarm, explicit room reconstruction from attached state, both handoff decisions and the authenticated lesson with correct, incorrect and changed retries. This does not establish hosted eviction timing or persistence across a runtime restart.
+
+### Worker traffic limits (MR12)
+
+These are initial local settings for the Durable Object. Count incoming binary WebSocket messages including the 17-byte routing header. Each UTC minute starts a fresh fixed window. A boundary can admit two windows back to back. Limits are inclusive.
+
+| Scope | Limit per minute |
+| --- | --- |
+| Room | 24 verified upgrade attempts, 2,048 messages and 4 MiB |
+| Socket | 1,024 messages and 2 MiB |
+| Bulk subset per room | 1,536 messages and 3 MiB |
+| Bulk subset per socket | 768 messages and 1.5 MiB |
+
+Allow eight live sockets, including at most four unproven challenges, one pairing scan and one pending return. Reject excess upgrades with 429. Charge proofs and controls to the socket that sent them. Exceeding a message or byte allowance closes the sender with 4008. Keep room charges separate from desktop identity replacement. Persist admissions and reserve message and byte capacity in blocks. Unspent reservations are forfeited on eviction, never refunded by reconnect. Socket charges follow the socket through proof and hibernation.
+
+**Active channel flow control.** Existing opcode 16 stays limited to 405 bytes total. Worker-only opcode 17 carries an opaque bulk chunk up to 16,384 bytes total with the same ID and transport encryption. Opcode 18 carries the ID and a four-byte unsigned big-endian cumulative acknowledgement for the opposite direction. Count both data opcodes in transmission order from one per direction and channel. Acknowledge only after consuming the ordered packets. Duplicate acknowledgements do nothing. Acknowledgements beyond the last packet are invalid. They confer no authorization or application receipt.
+
+Allow four bulk and eight small packets outstanding in each direction, at most 68,776 wire bytes per direction. Senders must pause the corresponding class until credit returns. The relay keeps no payload queue. Close the active phone with 4009 on credit overflow. A sender should check for foreground work before sealing each new chunk. Never reorder sealed packets. Control messages and acknowledgements are bounded by the ordinary rate limits. Existing short lessons fit the small window without new acknowledgements.
+
+Protocol self-review. A stalled transfer cannot spend the small packet slots or the reserved portion of a minute's capacity. There is no preemption of bytes already on the wire. Credit tracks compliant receiver consumption, not total network or runtime buffer memory. Quotas are local engineering defaults, not hosted capacity or cost guarantees.
