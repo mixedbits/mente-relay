@@ -19,7 +19,13 @@ export async function listenWorker(issuer: CryptoKey) {
       name: "relay-local",
       main: "../../worker-loopback.ts",
       compatibility_date: "2026-12-01",
-      vars: { RELAY_ORIGIN: origin, ISSUER_PUBLIC_KEY: publicKey, WITHDRAWN: [] },
+      vars: {
+        RELAY_MODE: "open",
+        SESSION_EPOCH: 1,
+        RELAY_ORIGIN: origin,
+        ISSUER_PUBLIC_KEY: publicKey,
+        WITHDRAWN: [],
+      },
       durable_objects: { bindings: [{ name: "ROOMS", class_name: "LocalRoom" }] },
       migrations: [{ tag: "v1", new_sqlite_classes: ["LocalRoom"] }],
     }),
@@ -33,7 +39,16 @@ export async function listenWorker(issuer: CryptoKey) {
     },
   );
   const done = once(child, "close");
-  const stats = { scans: 0, returns: 0, packets: 0, labTickets: 0 };
+  const stats = {
+    scans: 0,
+    returns: 0,
+    packets: 0,
+    labTickets: 0,
+    proofStops: 0,
+    accepted: 0,
+    refused: 0,
+    unavailable: 0,
+  };
   let unexpected = false;
   for (const input of [child.stdout!, child.stderr!]) {
     createInterface({ input }).on("line", (line) => {
@@ -42,7 +57,7 @@ export async function listenWorker(issuer: CryptoKey) {
           stats[name]++;
           return;
         }
-      if (/attempt-1|What is 6|Bearer |Try again|Correct/i.test(line)) unexpected = true;
+      unexpected = true;
     });
   }
   async function close() {

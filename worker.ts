@@ -1,13 +1,21 @@
 import { protocol, verifiedRoom, type Policy } from "./admission.ts";
 
 export type Bindings = {
+  RELAY_MODE: "open" | "drain" | "stop";
+  SESSION_EPOCH: number;
   RELAY_ORIGIN: string;
   ISSUER_PUBLIC_KEY: string;
   WITHDRAWN: string[];
   ROOMS: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
 };
 
-const failure = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
+export function mode(env: Bindings) {
+  if (!Number.isSafeInteger(env.SESSION_EPOCH) || env.SESSION_EPOCH < 1) return "stop";
+  return env.RELAY_MODE === "open" || env.RELAY_MODE === "drain" ? env.RELAY_MODE : "stop";
+}
+
+export const failure = (status: number) =>
+  new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
 function upgrade(request: Request, origin: string) {
   const url = new URL(origin);
@@ -63,6 +71,8 @@ export async function policyFor(env: Bindings): Promise<Policy> {
 
 export default {
   async fetch(request: Request, env: Bindings): Promise<Response> {
+    if (mode(env) !== "open") return failure(503);
+    const epoch = env.SESSION_EPOCH;
     let room: string | null;
     let auth: string | null;
     try {
@@ -74,11 +84,13 @@ export default {
       return failure(403);
     }
     try {
+      if (mode(env) !== "open" || epoch !== env.SESSION_EPOCH) return failure(503);
       const internal = new Request(request.url, {
         headers: {
           Upgrade: "websocket",
           "Sec-WebSocket-Protocol": protocol,
           Authorization: auth,
+          "X-Relay-Epoch": String(epoch),
         },
       });
       return await env.ROOMS.getByName(room).fetch(internal);

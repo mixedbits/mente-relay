@@ -18,7 +18,7 @@ import {
   verifyChild,
   verifyParent,
 } from "./admission.ts";
-import { policyFor, type Bindings } from "./worker.ts";
+import { failure, mode, policyFor, type Bindings } from "./worker.ts";
 
 // Only the hibernation API surface used by this adapter.
 export interface Peer {
@@ -41,7 +41,15 @@ export interface RoomState {
 }
 
 type Denials = { retired: boolean; phones: string[]; parents: string[] };
-type Base = { room: string; issuer: string; usage?: Usage; pass: string; expires: number; owner: string };
+type Base = {
+  epoch: number;
+  room: string;
+  issuer: string;
+  usage?: Usage;
+  pass: string;
+  expires: number;
+  owner: string;
+};
 type Desktop = Base & {
   kind: "desktop";
   keys: string[];
@@ -83,7 +91,7 @@ export class RelayRoom {
     this.budget = new RoomBudget(ctx.storage);
     this.env = env;
   }
-  protected count(_event: "scans" | "returns" | "packets") {}
+  protected count(_event: "scans" | "returns" | "packets" | "proofStops") {}
 
   private live(): Entry[] {
     const entries: Entry[] = [];
@@ -98,7 +106,10 @@ export class RelayRoom {
     const old = socket.deserializeAttachment();
     if (!old) return;
     socket.serializeAttachment(null);
-    if (socket.readyState === 1) socket.close(code);
+    if (socket.readyState === 1) {
+      socket.close(code);
+      if (old.kind === "proof" && (code === 4003 || code === 4010)) this.count("proofStops");
+    }
     if (old.kind === "desktop") {
       for (const item of this.live()) if (item.state.owner === old.owner) this.drop(item.socket, code, false);
     } else if (notify && (old.kind === "scan" || old.kind === "pending")) {
@@ -130,8 +141,17 @@ export class RelayRoom {
   private sweep() {
     const now = Date.now();
     const entries = this.live();
+    const policy = mode(this.env);
     const desk = entries.find((e) => e.state.kind === "desktop")?.state;
     for (const { socket, state } of entries) {
+      if (
+        policy === "stop" ||
+        state.epoch !== this.env.SESSION_EPOCH ||
+        (policy === "drain" && state.kind !== "desktop" && state.kind !== "active")
+      ) {
+        this.drop(socket, 4010, policy === "drain" && state.epoch === this.env.SESSION_EPOCH);
+        continue;
+      }
       const signing =
         state.kind === "proof"
           ? state.signing
@@ -158,7 +178,11 @@ export class RelayRoom {
         continue;
       }
       if (state.expires <= now) this.drop(socket);
-      else if (state.kind === "desktop" && state.invite && state.invite.expires <= now) {
+      else if (
+        state.kind === "desktop" &&
+        state.invite &&
+        (policy === "drain" || state.invite.expires <= now)
+      ) {
         delete state.invite;
         socket.serializeAttachment(state);
       } else if (this.deadline(state) <= now) this.drop(socket);
@@ -195,6 +219,14 @@ export class RelayRoom {
   }
 
   async fetch(request: Request) {
+    // Only a private binding can reach this route. Never read a mode from the request.
+    if (request.method === "POST" && request.url === "https://room.invalid/wake" && request.body === null) {
+      await this.alarm();
+      return new Response(null, { status: 204 });
+    }
+    const epoch = this.env.SESSION_EPOCH;
+    const accepting = () => mode(this.env) === "open" && this.env.SESSION_EPOCH === epoch;
+    if (!accepting() || request.headers.get("X-Relay-Epoch") !== String(epoch)) return failure(503);
     const auth = request.headers.get("authorization") ?? "";
     if (
       request.headers.get("upgrade") !== "websocket" ||
@@ -211,9 +243,11 @@ export class RelayRoom {
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.restore();
       this.sweep();
+      if (!accepting()) return failure(503);
       if (issuer !== this.env.ISSUER_PUBLIC_KEY || this.blocked((parent ?? child)!.passId)) return deny();
       const admitted = await this.budget.admit(Date.now());
       this.sweep();
+      if (!accepting()) return failure(503);
       const entries = this.live();
       if (
         !admitted ||
@@ -228,6 +262,7 @@ export class RelayRoom {
         response = this.accept(
           {
             kind: "proof",
+            epoch,
             phone: false,
             issuer,
             room: parent.room,
@@ -246,6 +281,7 @@ export class RelayRoom {
         if (!item || d?.kind !== "desktop" || child.room !== d.room) return deny();
         const base = {
           issuer,
+          epoch,
           room: child.room,
           owner: d.owner,
           pass: child.passId,
@@ -271,6 +307,7 @@ export class RelayRoom {
         } else {
           const key = child.body.slice(98, 130);
           const signing = hex(await digest(key));
+          if (!accepting()) return failure(503);
           if (this.denied!.phones.includes(signing) || !d.keys.includes(signing) || !child.valid())
             return deny();
           response = this.accept(
@@ -302,9 +339,12 @@ export class RelayRoom {
       socket.readyState !== 1
     )
       return this.drop(socket);
+    this.sweep();
+    if (!socket.deserializeAttachment()) return;
     const entries = this.live();
     const old = entries.find((e) => e.state.kind === "desktop");
     const base = {
+      epoch: s.epoch,
       issuer: s.issuer,
       room: s.room,
       owner: s.owner,
@@ -383,6 +423,7 @@ export class RelayRoom {
       return;
     }
     if (op === 2 && data.length === 57) {
+      if (mode(this.env) !== "open") return socket.send(Uint8Array.of(0));
       const id = hex(data.slice(1, 17));
       const expires = Number(new DataView(data.buffer, data.byteOffset).getBigUint64(17)) * 1000;
       const now = Date.now();
@@ -497,7 +538,12 @@ export class RelayRoom {
             this.drop(socket, 4008);
           } else {
             // A durable reservation may have crossed the admission deadline.
-            if (socket.readyState !== 1 || this.deadline(state) <= Date.now()) {
+            if (
+              mode(this.env) === "stop" ||
+              state.epoch !== this.env.SESSION_EPOCH ||
+              socket.readyState !== 1 ||
+              this.deadline(state) <= Date.now()
+            ) {
               this.sweep();
               await this.schedule();
               return;
@@ -521,6 +567,8 @@ export class RelayRoom {
 
   webSocketClose(socket: Peer) {
     return this.ctx.blockConcurrencyWhile(async () => {
+      await this.restore();
+      this.sweep();
       this.drop(socket);
       await this.schedule();
     });

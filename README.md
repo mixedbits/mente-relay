@@ -81,6 +81,10 @@ Run `node --test revocation.test.ts` for a local Worker exercise with two phones
 
 The [Worker controls](PROTOCOL.md#worker-revocation-and-rotation-mr13) require a proven desktop. The room stores bounded denial records across wake. Treat them as private operational data. Only the desktop decides who may study. The exercise uses synthetic frames and reports local timings. Client integration and hosted enforcement are pending.
 
+### Pause admissions or stop sessions
+
+Use the [operating procedure](OPERATIONS.md) to drain new admissions while lessons finish, stop existing sessions, or check a sleeping room. The local harness starts open at epoch 1. Run `npm run test:worker` and `node --test operations.test.ts worker-room.test.ts revocation.test.ts` to exercise the controls and privacy checks.
+
 ## Release readiness
 
 The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

@@ -83,8 +83,14 @@ function sleepingRoom() {
       },
     },
   };
-  const env = { ISSUER_PUBLIC_KEY: "issuer", WITHDRAWN: [] } as unknown as Bindings;
+  const env = {
+    RELAY_MODE: "open",
+    SESSION_EPOCH: 1,
+    ISSUER_PUBLIC_KEY: "issuer",
+    WITHDRAWN: [],
+  } as unknown as Bindings;
   const base = {
+    epoch: 1,
     issuer: "issuer",
     room: "room",
     owner: "session",
@@ -197,4 +203,94 @@ test("removal clears a silent proof before another event and survives wake", asy
     delivered.map((frame) => frame[0]),
     [8, 8, 19, 0],
   );
+});
+
+const wake = () => new Request("https://room.invalid/wake", { method: "POST" });
+function lessonFrame() {
+  const bytes = new Uint8Array(34);
+  bytes[0] = 16;
+  return bytes.buffer;
+}
+
+test("drain cancels candidates and invitations, preserves established traffic and permits reopening", async () => {
+  const { ctx, env, desktop, phone, peer, base, delivered } = sleepingRoom();
+  const state = desktop.deserializeAttachment();
+  assert.ok(state?.kind === "desktop");
+  state.invite = { id: "open", fingerprint: "test", expires: base.expires };
+  desktop.serializeAttachment(state);
+  const proof = peer({
+    ...base,
+    kind: "proof",
+    phone: false,
+    key: new Uint8Array(32),
+    input: new Uint8Array(32),
+    until: base.expires,
+  });
+  const pending = peer({
+    ...base,
+    kind: "pending",
+    key: "device",
+    id: "11".repeat(16),
+    step: 1,
+    takeover: false,
+    until: base.expires,
+  });
+  env.RELAY_MODE = "drain";
+  const room = new RelayRoom(ctx, env);
+  assert.equal((await room.fetch(wake())).status, 204);
+  assert.equal(proof.readyState, 3);
+  assert.equal(pending.readyState, 3);
+  const current = desktop.deserializeAttachment();
+  assert.ok(current?.kind === "desktop" && !current.invite);
+  await room.webSocketMessage(proof, new ArrayBuffer(64));
+  await room.webSocketMessage(phone, lessonFrame());
+  await room.webSocketMessage(desktop, lessonFrame());
+  const invite = new Uint8Array(57);
+  invite[0] = 2;
+  new DataView(invite.buffer).setBigUint64(17, BigInt(Math.floor(base.expires / 1000)));
+  await room.webSocketMessage(desktop, invite.buffer);
+  env.RELAY_MODE = "open";
+  await room.webSocketMessage(desktop, invite.buffer);
+  assert.deepEqual(
+    delivered.map((b) => b[0]),
+    [12, 16, 16, 0, 2],
+  );
+});
+
+test("stop before routing, on private wake, and after missing an entire stop", async () => {
+  for (const scenario of ["queued", "wake", "missed", "invalid"]) {
+    const { ctx, env, desktop, phone, delivered, alarm } = sleepingRoom();
+    const room = new RelayRoom(ctx, env);
+    await room.alarm();
+    env.RELAY_MODE = scenario === "missed" || scenario === "invalid" ? "open" : "stop";
+    env.SESSION_EPOCH = scenario === "invalid" ? 0 : 2;
+    if (scenario === "wake") {
+      for (let i = 0; i < 2; i++) assert.equal((await new RelayRoom(ctx, env).fetch(wake())).status, 204);
+      assert.equal(alarm(), null);
+    } else {
+      await (scenario === "queued" ? room : new RelayRoom(ctx, env)).webSocketMessage(phone, lessonFrame());
+    }
+    assert.equal(desktop.readyState, 3);
+    assert.equal(phone.readyState, 3);
+    env.RELAY_MODE = "open";
+    await new RelayRoom(ctx, env).webSocketMessage(desktop, lessonFrame());
+    assert.equal(delivered.length, 0);
+  }
+});
+
+test("a stop during durable reservation prevents delivery and an old edge cannot reopen the room", async () => {
+  const { ctx, env, phone, delivered } = sleepingRoom();
+  const put = ctx.storage.put;
+  ctx.storage.put = async (key, value) => {
+    await put(key, value);
+    env.RELAY_MODE = "stop";
+    env.SESSION_EPOCH++;
+  };
+  const room = new RelayRoom(ctx, env);
+  await room.webSocketMessage(phone, lessonFrame());
+  assert.equal(phone.readyState, 3);
+  assert.equal(delivered.length, 0);
+  env.RELAY_MODE = "open";
+  const stale = new Request("https://relay.invalid/", { headers: { "X-Relay-Epoch": "1" } });
+  assert.equal((await room.fetch(stale)).status, 503);
 });

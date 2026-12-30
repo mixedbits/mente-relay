@@ -117,6 +117,13 @@ test(
     t.diagnostic("Acknowledgement (ms) " + Math.ceil(performance.now() - start));
     if (proof.readyState === WebSocket.OPEN) proof.send(lateSignature);
     await refused(a.grant.auth);
+    while (!lab.stats.proofStops && performance.now() - start < 12000)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    t.diagnostic(
+      "Proof close issued by room, observed via counter (ms) " + Math.ceil(performance.now() - start),
+    );
+    assert.equal(lab.stats.proofStops, 1);
+    assert.ok(performance.now() - start < 5000, "proof removal waited for its deadline");
     for (const result of await Promise.all(closed)) assert.equal(result[0], 4003);
 
     await command(desk, 19, a.raw);

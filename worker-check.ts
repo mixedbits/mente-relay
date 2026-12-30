@@ -44,6 +44,8 @@ export default {
     let lookups = 0;
     let expectedAuth = "";
     const env: Bindings = {
+      RELAY_MODE: "open",
+      SESSION_EPOCH: 1,
       RELAY_ORIGIN: origin,
       ISSUER_PUBLIC_KEY: hex(await raw(issuer.publicKey)),
       WITHDRAWN: [],
@@ -57,6 +59,7 @@ export default {
                 req.headers.get("authorization") === expectedAuth &&
                   req.headers.get("sec-websocket-protocol") === protocol &&
                   req.headers.get("upgrade") === "websocket" &&
+                  req.headers.get("X-Relay-Epoch") === "1" &&
                   !req.headers.has("x-room") &&
                   !req.headers.has("cookie"),
                 "wrong forwarding headers",
@@ -73,6 +76,7 @@ export default {
         Upgrade: "websocket",
         "Sec-WebSocket-Protocol": protocol,
         "X-Room": "ignored",
+        "X-Relay-Epoch": "99",
         Cookie: "ignored",
       });
       edit?.(headers);
@@ -139,6 +143,27 @@ export default {
     await deny(request(), { ...env, ISSUER_PUBLIC_KEY: hex(await raw((await newIdentity()).publicKey)) });
     expectedAuth = auth;
     check((await worker.fetch(request(), env)).status === 204, "issuer rotation failed");
+    await deny(new Request("https://room.invalid/wake", { method: "POST" }));
+    const beforePause = lookups;
+    for (const override of [
+      { RELAY_MODE: "drain" },
+      { RELAY_MODE: "stop" },
+      { RELAY_MODE: "invalid" },
+      { SESSION_EPOCH: 0 },
+      { SESSION_EPOCH: undefined },
+    ]) {
+      for (const credential of [auth, invite, grant]) {
+        const response = await worker.fetch(request(credential), { ...env, ...override } as Bindings);
+        check(
+          response.status === 503 &&
+            response.headers.get("cache-control") === "no-store" &&
+            (await response.text()) === "" &&
+            lookups === beforePause,
+          "paused admission leaked or routed",
+        );
+      }
+    }
+    check((await worker.fetch(request(), env)).status === 204, "reopening failed");
     const unavailable = await worker.fetch(request(), {
       ...env,
       ROOMS: {
