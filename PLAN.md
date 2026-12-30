@@ -28,7 +28,7 @@
 | MR10 · Worker admission | [Implementation](https://github.com/mixedbits/mente-relay/commit/c7586ee954f623add828437f01278b47afec599f) · `npm run test:worker` checks all three roles and zero lookups on admission refusal | Local workerd and counting room substitute |
 | MR11 · Hibernating room | [Implementation](https://github.com/mixedbits/mente-relay/commit/1ff714a2c954fc0cdb30c44d8aacbecbdd89c8ac) · `npm run lesson:worker` recovers the original grade. `npm run test:room` checks alarms, restored socket state and handoff | Local workerd. Reconstruction tested separately from hosted eviction. No deployment |
 | MR12 · Worker traffic budgets | [Implementation](https://github.com/mixedbits/mente-relay/commit/fb9ab4d4203ece8947876105ce9d0e38717cd2b2) · `npm run test:traffic` transfers an encrypted figure while grading an answer, then checks stalled delivery. `npm test` covers reconnects, wake and room isolation | Provisional local limits. Measurements exclude hosted latency and billing |
-| MR13 · Revocation and rotation | [Implementation](https://github.com/mixedbits/mente-relay/commit/388f85cc4199bd7b9dce21594bbde49e91235da5) · `node --test revocation.test.ts` covers overlap, removal, withdrawal and retirement. `npm test` checks wake and issuer cutover | Local Worker only. [Timing observations](PROTOCOL.md#worker-revocation-and-rotation-mr13) include a delayed proof close |
+| MR13 · Revocation and rotation | [Implementation](https://github.com/mixedbits/mente-relay/commit/388f85cc4199bd7b9dce21594bbde49e91235da5) · `node --test relay/tests/revocation.test.ts` covers overlap, removal, withdrawal and retirement. `npm test` checks wake and issuer cutover | Local Worker only. [Timing observations](PROTOCOL.md#worker-revocation-and-rotation-mr13) include a delayed proof close |
 | MR14 · Operational controls | [Implementation](https://github.com/mixedbits/mente-relay/commit/971033de82c783e228a434c574f660457e23a950) · `npm test` exercises admission pause, stop, wake, reopen and fixed counters. [Recovery procedure](OPERATIONS.md) | Local simulation. Proof close issued within milliseconds, client observed about ten seconds later. Hosted propagation and provider logging remain unverified |
 
 ## A. One authenticated local lesson
@@ -41,7 +41,7 @@ Build and test locally until MR23. Keep the admission logic portable. Never depl
 
 ### MR15
 
-**Ready · Repeatable measurements.** Requires MR09. Start with the authenticated lesson and traffic checks. Keep both hosting candidates on the same synthetic workload and avoid any deployment.
+**Ready · Repeatable measurements.** Requires MR09. Place the trace runner in [relay/local](relay/local/) and its regression checks in [relay/tests](relay/tests/). Start with the authenticated lesson and traffic checks. Keep both hosting candidates on the same synthetic workload and avoid any deployment.
 
 - [ ] Define a repeatable trace of idle sockets, bursts, reconnects and interrupted streams.
 - [ ] Replay the same trace against both candidates. Record runtime versions, sample counts and workload settings.

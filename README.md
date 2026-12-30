@@ -6,6 +6,20 @@ MenteRelay connects OpenMente Mobile to the learner’s desktop so they can take
 
 [Delivery roadmap and next ticket](PLAN.md) · [Wire protocol](PROTOCOL.md) · [Contributing](AGENTS.md)
 
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [src/](src/) and [tests/](tests/) | Rust endpoint library, local clients and integration tests |
+| [relay/src/](relay/src/) | TypeScript admission, traffic budgets and Worker room routing. [worker-entry.ts](relay/src/worker-entry.ts) is the runtime entry point. |
+| [relay/local/](relay/local/) | Loopback adapters, synthetic identities, interactive demos and the local workerd launcher |
+| [relay/tests/](relay/tests/) | Node tests and the isolated workerd check |
+| [fixtures/](fixtures/) | Protocol examples shared by Rust and TypeScript |
+| [scripts/](scripts/) | Repository checks |
+| [docs/](docs/) | Architecture diagram and its FigureScript source |
+
+Run Cargo and npm commands from the repository root. Keep local adapters and test identities out of the Worker dependency graph.
+
 ## Planned architecture
 
 ![The phone and desktop open outbound WebSockets to MenteRelay. The phone renders figures locally. The desktop authorizes the learner, runs grading, contacts the chosen AI provider and saves progress.](docs/architecture.svg)
@@ -63,27 +77,27 @@ Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the discon
 
 ### Local Worker and Durable Object
 
-Run `npm run test:worker` to exercise the [Worker entry point](worker.ts) inside local `workerd`. The test generates disposable identities and substitutes a room that counts lookups. All three signed roles must reach the expected room. Every rejected request must stop before lookup. This check opens no public listener, requires no cloud account and runs as part of `npm test`.
+Run `npm run test:worker` to exercise the [Worker entry point](relay/src/worker.ts) inside local `workerd`. The test generates disposable identities and substitutes a room that counts lookups. All three signed roles must reach the expected room. Every rejected request must stop before lookup. This check opens no public listener, requires no cloud account and runs as part of `npm test`.
 
-The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](worker-check.jsonc) references the test handler only. Run `npm run lesson:worker` for the same interactive lesson through a real local Worker and [Durable Object](worker-room.ts). Run `npm run test:room` to check silent proof expiry, attachment recovery and two-phone handoff. The alarm test waits for an actual timeout.
+The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](relay/tests/worker-check.jsonc) references the test handler only. Run `npm run lesson:worker` for the same interactive lesson through a real local Worker and [Durable Object](relay/src/worker-room.ts). Run `npm run test:room` to check silent proof expiry, attachment recovery and two-phone handoff. The alarm test waits for an actual timeout.
 
-The [runtime harness](worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
+The [runtime harness](relay/local/worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](relay/src/worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
 
 ### Traffic limits and figure transfer
 
 Run `npm run test:traffic` for a single local measurement through the Worker. A simulated desktop sends a 512 KiB SVG in encrypted chunks. After sending four chunks, the phone submits an answer before reading the figure. The check verifies the grade, compares the received SVG byte for byte, then stops acknowledging chunks to check the cutoff. Timings include local scheduling and encryption and do not predict hosted latency.
 
-The [Worker limits](PROTOCOL.md#worker-traffic-limits-mr12) apply per socket and per desktop room. Reconnects share the room allowance. The relay stores counters instead of queued figure payloads. Run `node --test traffic.test.ts` after installation to exercise window resets, repeated desktop replacement and isolation between rooms.
+The [Worker limits](PROTOCOL.md#worker-traffic-limits-mr12) apply per socket and per desktop room. Reconnects share the room allowance. The relay stores counters instead of queued figure payloads. Run `node --test relay/tests/traffic.test.ts` after installation to exercise window resets, repeated desktop replacement and isolation between rooms.
 
 ### Revoke a phone or reset a room
 
-Run `node --test revocation.test.ts` for a local Worker exercise with two phones and a second desktop. It renews the first desktop pass, removes one phone while it has three open sockets, withdraws the older pass and retires the room. It checks that the other phone can reuse its local key with a refreshed grant and the unrelated desktop remains online.
+Run `node --test relay/tests/revocation.test.ts` for a local Worker exercise with two phones and a second desktop. It renews the first desktop pass, removes one phone while it has three open sockets, withdraws the older pass and retires the room. It checks that the other phone can reuse its local key with a refreshed grant and the unrelated desktop remains online.
 
 The [Worker controls](PROTOCOL.md#worker-revocation-and-rotation-mr13) require a proven desktop. The room stores bounded denial records across wake. Treat them as private operational data. Only the desktop decides who may study. The exercise uses synthetic frames and reports local timings. Client integration and hosted enforcement are pending.
 
 ### Pause admissions or stop sessions
 
-Use the [operating procedure](OPERATIONS.md) to drain new admissions while lessons finish, stop existing sessions, or check a sleeping room. The local harness starts open at epoch 1. Run `npm run test:worker` and `node --test operations.test.ts worker-room.test.ts revocation.test.ts` to exercise the controls and privacy checks.
+Use the [operating procedure](OPERATIONS.md) to drain new admissions while lessons finish, stop existing sessions, or check a sleeping room. The local harness starts open at epoch 1. Run `npm run test:worker` and `node --test relay/tests/operations.test.ts relay/tests/worker-room.test.ts relay/tests/revocation.test.ts` to exercise the controls and privacy checks.
 
 ## Release readiness
 

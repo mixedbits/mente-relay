@@ -2,11 +2,11 @@ import { once } from "node:events";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { WebSocket } from "ws";
-import { listenWorker } from "./worker-harness.ts";
-import { issue, newIdentity } from "./fixture-issuer.ts";
-import { proofInput, protocol } from "./admission.ts";
-import { RelayRoom, type RoomState, type Peer } from "./worker-room.ts";
-import type { Bindings } from "./worker.ts";
+import { listenWorker } from "../local/worker-harness.ts";
+import { issue, newIdentity } from "../local/fixture-issuer.ts";
+import { proofInput, protocol } from "../src/admission.ts";
+import { RelayRoom, type RoomState, type Peer } from "../src/worker-room.ts";
+import type { Bindings } from "../src/worker.ts";
 
 test("a silent desktop proof expires without disturbing a proven socket", { timeout: 45000 }, async (t) => {
   const issuer = await newIdentity();

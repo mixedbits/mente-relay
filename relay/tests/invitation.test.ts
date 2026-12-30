@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { verifyGrant, proofInput, protocol, verifyInvitation } from "./admission.ts";
-import { listenLocal } from "./admission-local.ts";
-import { newIdentity } from "./fixture-issuer.ts";
+import { verifyGrant, proofInput, protocol, verifyInvitation } from "../src/admission.ts";
+import { listenLocal } from "../local/admission-local.ts";
+import { newIdentity } from "../local/fixture-issuer.ts";
 
-import { fixture, phoneFor } from "./fixture-phone.ts";
+import { fixture, phoneFor } from "../local/fixture-phone.ts";
 
 test("issuer and desktop signatures, role, room, parent, audience and time are required", async () => {
   const issuer = await newIdentity();

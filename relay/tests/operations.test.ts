@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hex, protocol } from "./admission.ts";
-import { newIdentity } from "./fixture-issuer.ts";
-import { fixture } from "./fixture-phone.ts";
-import loopback from "./worker-loopback.ts";
-import type { Bindings } from "./worker.ts";
+import { hex, protocol } from "../src/admission.ts";
+import { newIdentity } from "../local/fixture-issuer.ts";
+import { fixture } from "../local/fixture-phone.ts";
+import loopback from "../local/worker-loopback.ts";
+import type { Bindings } from "../src/worker.ts";
 
 test("only fixed counters leave the local adapter on success, refusal and room failure", async (t) => {
   const output: unknown[][] = [];

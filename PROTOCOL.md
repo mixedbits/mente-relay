@@ -14,7 +14,7 @@ Review signed desktop admission and implement phone admission, invitation consum
 
 ## Desktop admission v1
 
-[Shared layout example](fixtures/desktop-v1.txt) · [Rust check](src/admission.rs) · [TypeScript check](layout.test.ts)
+[Shared layout example](fixtures/desktop-v1.txt) · [Rust check](src/admission.rs) · [TypeScript check](relay/tests/layout.test.ts)
 
 The example uses synthetic byte sequences, an invalid domain and no signature. Tests append 64 zero bytes for parsing only. The issuer check must reject that input. Run `npm test` for both layout checks and the live loopback check with fresh signatures.
 
@@ -101,7 +101,7 @@ After proof, the room offers a pending channel to the desktop for up to 15 secon
 
 MR04 contract walkthrough, before implementation. Traced parent expiry during renewal, simultaneous scans, a replacement that never confirms, and a refusal after a learner switch. The contract now bounds child lifetime, consumes competing invitations, preserves the live connection until approval and keeps local keys on relay refusal. A reconnect after all valid passes expire deliberately requires pairing again. This is a design self-review. Separate implementation review and platform testing remain required before pilot access.
 
-MR04 fixture implementation review. Checked the [unsigned bodies](fixtures/phone-v1.txt) against offsets relative to byte 162 and traced the [case table](fixtures/phone-cases.txt) through the [Rust](tests/phone_layout.rs) and [TypeScript](phone-layout.test.ts) tests. Each row selects a body, expected role and verifier time, then optionally replaces one byte at a decimal body offset. Both tests use synthetic endpoint keys for the binding check. The relay never receives the QR channel key. These tests exercise layout and time boundaries only. Signature verification, concurrent claims and transport behavior still need implementation and review.
+MR04 fixture implementation review. Checked the [unsigned bodies](fixtures/phone-v1.txt) against offsets relative to byte 162 and traced the [case table](fixtures/phone-cases.txt) through the [Rust](tests/phone_layout.rs) and [TypeScript](relay/tests/phone-layout.test.ts) tests. Each row selects a body, expected role and verifier time, then optionally replaces one byte at a decimal body offset. Both tests use synthetic endpoint keys for the binding check. The relay never receives the QR channel key. These tests exercise layout and time boundaries only. Signature verification, concurrent claims and transport behavior still need implementation and review.
 
 
 ### Local invitation controls (MR05)

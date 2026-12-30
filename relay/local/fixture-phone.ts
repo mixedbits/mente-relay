@@ -1,4 +1,4 @@
-import { digest, grantLabel, invitationLabel } from "./admission.ts";
+import { digest, grantLabel, invitationLabel } from "../src/admission.ts";
 import { issue, newIdentity } from "./fixture-issuer.ts";
 
 export async function fixture(issuer: CryptoKey, origin: string, now: number, identity?: CryptoKeyPair) {
