@@ -5,13 +5,16 @@ import { listenLocal } from "./admission-local.ts";
 import { newIdentity, issue } from "./fixture-issuer.ts";
 
 const mode = process.argv[2];
+const worker = process.argv.includes("--worker");
 const handoff = ["--handoff", "--test-handoff", "--test-decline", "--test-cancel"].includes(mode);
 const conflict = mode === "--test-conflict";
 const lesson = conflict || ["--lesson", "--test-lesson", "--test-retry"].includes(mode);
 const returning = lesson || handoff || mode === "--return" || mode === "--test-return";
 const pairing = returning || mode === "--pair" || mode === "--test-approve" || mode === "--test-refuse";
 const issuer = await newIdentity();
-const server = await listenLocal(issuer.publicKey);
+const server = worker
+  ? await (await import("./worker-harness.ts")).listenWorker(issuer.publicKey)
+  : await listenLocal(issuer.publicKey);
 async function run() {
   try {
     function clientOptions() {
@@ -21,10 +24,14 @@ async function run() {
       if (returning) return ["--return"];
       return pairing ? ["--pair"] : [];
     }
-    const child = spawn("target/debug/desktop-check", clientOptions(), {
-      stdio: ["pipe", "pipe", "inherit"],
-      timeout: lesson || handoff ? 90000 : pairing ? 40000 : 10000,
-    });
+    const child = spawn(
+      "target/debug/desktop-check",
+      worker ? [...clientOptions(), "--worker"] : clientOptions(),
+      {
+        stdio: ["pipe", "pipe", "inherit"],
+        timeout: lesson || handoff ? 90000 : pairing ? 40000 : 10000,
+      },
+    );
     const done = once(child, "exit");
     child.stdin.on("error", () => {});
     try {
@@ -83,6 +90,12 @@ async function run() {
             (await done)[0] !== 0
           )
             throw new Error("Recovery failed");
+          // Local runtime counters arrive over a separate process pipe.
+          if (worker) {
+            const until = Date.now() + 1500;
+            while (server.stats.packets < (conflict ? 5 : 4) && Date.now() < until)
+              await new Promise((resolve) => setTimeout(resolve, 10));
+          }
           const { packets, labTickets, scans, returns } = server.stats;
           if (packets !== (conflict ? 5 : 4) || labTickets !== 0 || scans !== 1 || returns !== 2)
             throw new Error("Unexpected relay path");
@@ -174,7 +187,7 @@ async function run() {
       child.kill();
     }
   } finally {
-    server.close();
+    await server.close();
   }
 }
 await run();

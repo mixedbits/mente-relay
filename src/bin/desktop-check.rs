@@ -1,4 +1,4 @@
-//! Synthetic desktop and scan client. Only the disposable public key leaves via stdout.
+//! Simulated endpoints. The private launcher pipe carries the public key and synthetic UI events.
 use ed25519_dalek::{Signer, SigningKey};
 use menterelay_lab::admission::DesktopPass;
 use std::{
@@ -83,12 +83,17 @@ fn run() -> menterelay_lab::Result<()> {
     let mut lines = input.lines();
     let port: u16 = lines.next().ok_or("Missing port")?.parse()?;
     let token = lines.next().ok_or("Missing pass")?;
-    let origin = format!("ws://127.0.0.1:{port}");
+    let address = format!("ws://127.0.0.1:{port}");
+    let origin = if std::env::args().any(|arg| arg == "--worker") {
+        "wss://relay.invalid".to_owned()
+    } else {
+        address.clone()
+    };
     let pass = DesktopPass::parse(token, &public, &origin)?;
     let stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(4)))?;
     stream.set_write_timeout(Some(Duration::from_secs(4)))?;
-    let mut req = origin.as_str().into_client_request()?;
+    let mut req = address.as_str().into_client_request()?;
     req.headers_mut()
         .insert("Authorization", format!("Bearer {token}").parse()?);
     req.headers_mut()

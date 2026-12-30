@@ -61,11 +61,13 @@ Only `npm run demo` uses disposable lab tickets. Each command starts a fresh rel
 
 Run `npm test` for Rust tests, TypeScript checks, WebSocket tests and the disconnect demo. No external secrets are required. Read [the secrets policy](SECRETS.md) before contributing. See [AGENTS.md](AGENTS.md) for contribution conventions and [PROTOCOL.md](PROTOCOL.md) for the wire format.
 
-### Worker admission check
+### Local Worker and Durable Object
 
 Run `npm run test:worker` to exercise the [Worker entry point](worker.ts) inside local `workerd`. The test generates disposable identities and substitutes a room that counts lookups. All three signed roles must reach the expected room. Every rejected request must stop before lookup. This check opens no public listener, requires no cloud account and runs as part of `npm test`.
 
-The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](worker-check.jsonc) references the test handler only. Live room sockets and hibernation belong to MR11. The authenticated lesson still runs through the Node loopback adapter.
+The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](worker-check.jsonc) references the test handler only. Run `npm run lesson:worker` for the same interactive lesson through a real local Worker and [Durable Object](worker-room.ts). Run `npm run test:room` to check silent proof expiry, attachment recovery and two-phone handoff. The alarm test waits for an actual timeout.
+
+The [runtime harness](worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
 
 ## Release readiness
 
