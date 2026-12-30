@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn shared_desktop_layout() -> Result<()> {
-        let fields: HashMap<_, _> = include_str!("../fixtures/desktop-v1.txt")
+        let fields: HashMap<_, _> = include_str!("../../fixtures/desktop-v1.txt")
             .lines()
             .map(|line| line.split_once('=').unwrap())
             .collect();

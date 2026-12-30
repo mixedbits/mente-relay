@@ -3,9 +3,9 @@ import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { proofInput, protocol } from "../src/admission.ts";
-import { newIdentity } from "../local/fixture-issuer.ts";
-import { fixture, phoneFor } from "../local/fixture-phone.ts";
-import { listenWorker } from "../local/worker-harness.ts";
+import { newIdentity } from "../../tools/local/fixture-issuer.ts";
+import { fixture, phoneFor } from "../../tools/phone/fixture-phone.ts";
+import { listenWorker } from "../../tools/local/worker-harness.ts";
 
 type Desktop = Awaited<ReturnType<typeof fixture>>;
 type Phone = Awaited<ReturnType<typeof phoneFor>>;

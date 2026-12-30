@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import type { verifyInvitation } from "../src/admission.ts";
+import type { verifyInvitation } from "../../relay/src/admission.ts";
 
 type Scan = NonNullable<Awaited<ReturnType<typeof verifyInvitation>>>;
 

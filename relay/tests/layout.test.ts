@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { admitDesktop, parseDesktopPass, proofInput, hex, digest } from "../src/admission.ts";
-import { newIdentity } from "../local/fixture-issuer.ts";
+import { newIdentity } from "../../tools/local/fixture-issuer.ts";
 
 test("desktop v1 layout matches the shared example but unsigned examples cannot enter", async () => {
   const lines = readFileSync(new URL("../../fixtures/desktop-v1.txt", import.meta.url), "utf8")

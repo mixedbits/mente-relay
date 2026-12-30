@@ -9,7 +9,7 @@ for (const mode of ["--test-lesson", "--test-retry", "--test-conflict"]) {
     test("authenticated receipt recovery with aggregate-only output " + runtime + " " + mode, () => {
       const child = spawnSync(
         process.execPath,
-        ["relay/local/admission-demo.ts", mode, ...(runtime === "worker" ? ["--worker"] : [])],
+        ["tools/local/admission-demo.ts", mode, ...(runtime === "worker" ? ["--worker"] : [])],
         {
           encoding: "utf8",
           timeout: 30000,

@@ -3,8 +3,8 @@ import test from "node:test";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { credit, emptyUsage, limits, newFlow, RoomBudget } from "../src/traffic.ts";
-import { issue, newIdentity } from "../local/fixture-issuer.ts";
-import { listenWorker } from "../local/worker-harness.ts";
+import { issue, newIdentity } from "../../tools/local/fixture-issuer.ts";
+import { listenWorker } from "../../tools/local/worker-harness.ts";
 import { proofInput, protocol } from "../src/admission.ts";
 
 function storage() {

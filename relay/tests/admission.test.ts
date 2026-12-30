@@ -3,8 +3,8 @@ import test from "node:test";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { admitDesktop, proofLabel, protocol } from "../src/admission.ts";
-import { listenLocal } from "../local/admission-local.ts";
-import { issue, newIdentity } from "../local/fixture-issuer.ts";
+import { listenLocal } from "../../tools/local/admission-local.ts";
+import { issue, newIdentity } from "../../tools/local/fixture-issuer.ts";
 
 async function identities() {
   const issuer = await newIdentity();

@@ -10,15 +10,24 @@ MenteRelay connects OpenMente Mobile to the learner’s desktop so they can take
 
 | Path | Contents |
 | --- | --- |
-| [src/](src/) and [tests/](tests/) | Rust endpoint library, local clients and integration tests |
+| [channel/](channel/) | Shared Rust channel, pairing, admission and integration tests |
+| [tools/desktop/](tools/desktop/) | Rust loopback binaries, simulated device pair and synthetic grading |
+| [tools/phone/](tools/phone/) | Synthetic phone grants and return proofs |
 | [relay/src/](relay/src/) | TypeScript admission, traffic budgets and Worker room routing. [worker-entry.ts](relay/src/worker-entry.ts) is the runtime entry point. |
-| [relay/local/](relay/local/) | Loopback adapters, synthetic identities, interactive demos and the local workerd launcher |
+| [tools/local/](tools/local/) | Loopback adapters, synthetic identities, interactive demos and the local workerd launcher |
 | [relay/tests/](relay/tests/) | Node tests and the isolated workerd check |
 | [fixtures/](fixtures/) | Protocol examples shared by Rust and TypeScript |
 | [scripts/](scripts/) | Repository checks |
 | [docs/](docs/) | Architecture diagram and its FigureScript source |
 
-Run Cargo and npm commands from the repository root. Keep local adapters and test identities out of the Worker dependency graph.
+The root Cargo and npm workspaces share one lockfile per ecosystem. Run commands from the repository root. Use `cargo test --locked -p menterelay-channel` for the reusable Rust library alone. The local binaries retain their names and build into `target/debug/`. Keep local adapters and test identities out of the Worker dependency graph.
+
+For a Rust client in a sibling checkout, point the dependency at the channel crate. The repository root is a virtual workspace. The simulator package in `tools/desktop/` retains the `menterelay_lab` imports used by the existing commands.
+
+```toml
+[dependencies]
+menterelay-channel = { path = "../mente-relay/channel" }
+```
 
 ## Planned architecture
 
@@ -81,7 +90,7 @@ Run `npm run test:worker` to exercise the [Worker entry point](relay/src/worker.
 
 The pinned development tools are `workerd` for the runtime and `esbuild` for its TypeScript bundle. Neither is imported by the Worker. The [test configuration](relay/tests/worker-check.jsonc) references the test handler only. Run `npm run lesson:worker` for the same interactive lesson through a real local Worker and [Durable Object](relay/src/worker-room.ts). Run `npm run test:room` to check silent proof expiry, attachment recovery and two-phone handoff. The alarm test waits for an actual timeout.
 
-The [runtime harness](relay/local/worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](relay/src/worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
+The [runtime harness](tools/local/worker-harness.ts) starts workerd on a fresh loopback port. Only the local adapter maps loopback HTTP to a synthetic secure audience. The [Worker module](relay/src/worker-entry.ts) excludes this adapter. No service is deployed. Each room restores routing from its live socket attachments. Grading and receipt storage stay in the desktop process.
 
 ### Traffic limits and figure transfer
 

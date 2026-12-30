@@ -9,6 +9,7 @@
   },
   "include": [
     "relay/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "tools/**/*.ts"
   ]
 }

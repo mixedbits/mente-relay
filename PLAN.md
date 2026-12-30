@@ -41,7 +41,7 @@ Build and test locally until MR23. Keep the admission logic portable. Never depl
 
 ### MR15
 
-**Ready · Repeatable measurements.** Requires MR09. Place the trace runner in [relay/local](relay/local/) and its regression checks in [relay/tests](relay/tests/). Start with the authenticated lesson and traffic checks. Keep both hosting candidates on the same synthetic workload and avoid any deployment.
+**Ready · Repeatable measurements.** Requires MR09. Place the trace runner in [tools/local](tools/local/) and its regression checks in [relay/tests](relay/tests/). Start with the authenticated lesson and traffic checks. Keep both hosting candidates on the same synthetic workload and avoid any deployment.
 
 - [ ] Define a repeatable trace of idle sockets, bursts, reconnects and interrupted streams.
 - [ ] Replay the same trace against both candidates. Record runtime versions, sample counts and workload settings.
