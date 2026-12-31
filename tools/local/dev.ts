@@ -1,3 +1,4 @@
+import { loadTrust, saveTrust, forget, platform, targetPattern, type Trust } from "./trust.ts";
 import { servePreviews } from "./preview-session.ts";
 import { runDemo } from "./admission-demo.ts";
 import { rm, writeFile } from "node:fs/promises";
@@ -10,11 +11,12 @@ import { simulator } from "./simulator.ts";
 async function preview(
   target: string,
   signal: AbortSignal,
+  approval: string,
   binding: string,
   issuer: CryptoKey,
   worker: { port: number; origin: string },
 ) {
-  if (!/^(ios:[A-Fa-f0-9-]{36}|android:emulator-[0-9]+)$/.test(target)) throw new Error("Select a simulator");
+  if (!targetPattern.test(target)) throw new Error("Select a simulator");
   const desktop = spawn("target/debug/desktop-check", ["--native", "--worker", target], {
     stdio: ["pipe", "pipe", "inherit"],
     timeout: 45000,
@@ -30,9 +32,13 @@ async function preview(
     const { value } = await lines.next();
     if (!value || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Desktop startup failed");
     const pass = await issue(issuer, Buffer.from(value, "hex"), worker.origin);
-    desktop.stdin.end(worker.port + "\n" + pass.token + "\n" + binding + "\n");
+    desktop.stdin.end(worker.port + "\n" + pass.token + "\n" + binding + "\n" + approval + "\n");
+    const signing = approval === "remember" ? (await lines.next()).value : null;
     if ((await done)[0] !== 0) throw new Error("Preview failed");
-    console.log("Local desktop preview sent to " + target.split(":")[0]);
+    if (approval === "remember" && (!signing || !/^[a-f0-9]{64}$/.test(signing)))
+      throw new Error("Approval failed");
+    console.log("Local desktop preview sent to " + platform(target));
+    return signing as string | null;
   } finally {
     signal.removeEventListener("abort", cancel);
     desktop.kill();
@@ -44,9 +50,42 @@ async function run() {
     process.once("SIGINT", () => resolve());
     process.once("SIGTERM", () => resolve());
   });
-  const targets = process.argv.slice(2);
-  let binding = "synthetic";
-  if (targets.length && process.env.OM_LOCAL_CARD !== undefined) {
+  const args = process.argv.slice(2);
+  const action = args[0]?.startsWith("--") ? args.shift() : "once";
+  if (action === "--devices" && !args.length) {
+    console.log(
+      "Approved platforms: " +
+        (loadTrust()
+          ?.devices.map((d) => platform(d.target))
+          .join(", ") || "none"),
+    );
+    return;
+  }
+  if (action === "--forget" && args.length === 1) {
+    forget(args[0]);
+    console.log("Local approval removed.");
+    return;
+  }
+  if (!action || !["once", "--remember", "--resume"].includes(action)) throw new Error("Invalid mode");
+  const remember = action === "--remember",
+    resume = action === "--resume";
+  const mode = process.env.OM_LOCAL_CARD ?? "synthetic";
+  let trusted: Trust | null = resume ? loadTrust() : null;
+  if (resume && (!trusted || trusted.mode !== mode || args.length)) {
+    console.error("No matching approval. Use --remember with the intended simulator targets.");
+    process.exitCode = 1;
+    return;
+  }
+  if (remember && (args.length === 0 || loadTrust())) {
+    console.error("Select simulators and remove old approvals before enrolling a new set.");
+    process.exitCode = 1;
+    return;
+  }
+  const targets = trusted?.devices.map((d) => d.target) ?? args;
+  if (targets.some((t) => !targetPattern.test(t)) || new Set(targets.map(platform)).size !== targets.length)
+    throw new Error("Select one simulator per platform");
+  let binding = trusted?.binding ?? "synthetic";
+  if (!resume && targets.length && process.env.OM_LOCAL_CARD !== undefined) {
     binding = execFileSync(
       process.execPath,
       ["../open-mente/packages/gateway/scripts/local-mobile.ts", "--bind"],
@@ -60,7 +99,45 @@ async function run() {
     if (!/^[0-9a-f]{96}$/.test(binding)) throw new Error("Local learner unavailable");
   }
   const issuer = await newIdentity();
-  const server = await simulator(issuer.publicKey, 8787);
+  const persistent = remember || resume;
+  const activity = new AbortController();
+  let revoke!: () => void;
+  const revoked = new Promise<void>((resolve) => {
+    revoke = resolve;
+  });
+  let monitor: ReturnType<typeof setInterval> | undefined;
+  const active = new Set<string>();
+  const connected = new Set<string>();
+  let enabled = false;
+  const current = () => {
+    try {
+      if (trusted && JSON.stringify(loadTrust()) === JSON.stringify(trusted)) return true;
+    } catch {}
+    revoke();
+    return false;
+  };
+  const server = await simulator(
+    issuer.publicKey,
+    8787,
+    persistent
+      ? (os) => {
+          const match = trusted?.devices.find((d) => platform(d.target) === os);
+          if (!enabled || !match || !connected.has(os) || active.has(os) || !current()) return false;
+          active.add(os);
+          void preview(
+            match.target,
+            activity.signal,
+            "wake:" + match.signing,
+            binding,
+            issuer.privateKey,
+            server.worker,
+          )
+            .catch(() => console.error("Reconnect rejected. Check device approval."))
+            .finally(() => active.delete(os));
+          return true;
+        }
+      : undefined,
+  );
   const path = "target/simulator.der";
   const guard =
     binding === "synthetic"
@@ -78,6 +155,7 @@ async function run() {
     }
     const end = Promise.race([
       stop,
+      revoked,
       ...(closed
         ? [closed.then(() => console.log("Desktop selection changed. Closing local preview."))]
         : []),
@@ -86,6 +164,9 @@ async function run() {
       }),
     ]);
     await writeFile(path, server.der, { mode: 0o600 });
+    const approvals: Trust["devices"] = [];
+    let completed = 0;
+    if (resume) monitor = setInterval(current, 2000);
     await servePreviews(
       targets,
       end,
@@ -95,14 +176,45 @@ async function run() {
       },
       async (target, signal) => {
         try {
-          await preview(target, signal, binding, issuer.privateKey, server.worker);
+          const saved = trusted?.devices.find((d) => d.target === target);
+          if (resume && (!saved || !current())) return;
+          const approval = saved ? "return:" + saved.signing : remember ? "remember" : "once";
+          const signing = await preview(target, signal, approval, binding, issuer.privateKey, server.worker);
+          if (signal.aborted) return;
+          connected.add(platform(target));
+          if (signing) approvals.push({ target, signing });
         } catch {
           if (!signal.aborted)
-            console.error("Local pairing failed. Check simulator selection and native builds.");
+            console.error("Local pairing failed. Check simulator selection, storage and native builds.");
+        }
+        if (++completed === targets.length && persistent && !signal.aborted) {
+          if (!connected.size) {
+            console.error("No simulator authenticated. Check the selected workspace and device approval.");
+            process.exitCode = 1;
+            revoke();
+            return;
+          }
+          if (remember) {
+            if (approvals.length !== targets.length) {
+              process.exitCode = 1;
+              revoke();
+              return;
+            }
+            trusted = { version: 1, mode, binding, devices: approvals };
+            saveTrust(trusted);
+            monitor = setInterval(current, 2000);
+          }
+          enabled = true;
+          console.log(
+            "Authenticated simulators: " + connected.size + ". Reopen an approved app to reconnect.",
+          );
         }
       },
     );
   } finally {
+    enabled = false;
+    activity.abort();
+    clearInterval(monitor);
     guard?.kill();
     await rm(path, { force: true });
     await server.close();

@@ -7,7 +7,7 @@ Applies to people, agents, build jobs and releases. The local lab requires **zer
 | Material | Permitted location |
 | --- | --- |
 | Lab tickets, invitation secret and test identities | Generate fresh for each run. Keep in memory. Pass tickets over the private child-process pipe. Discard on exit. |
-| Device private keys, trusted phone records and passes | Production design only. Use the device credential store with platform-specific backup and restore controls. Keep outside study backups. Require fresh approval after an uncertain restore. |
+| Device private keys, trusted phone records and passes | The explicit MR17 simulator workflow saves only platform-protected signing keys and approved public device records. Never persist invitations or grants in this workflow. Use the device credential store with platform-specific backup and restore controls. Keep outside study backups. Require fresh approval after an uncertain restore. |
 | Service-pass signing key | Under the issuer's control, offline or in a dedicated signing service. Never in a Worker, client, source repository or general CI job. Only the verification key is distributable. |
 | Deployment credentials | Prefer short-lived credentials. Otherwise use a narrowly scoped token in a protected deployment environment with approval. Separate development, pilot and production. |
 | Future runtime secrets | Use managed secret bindings for the intended environment. Never put secret values in Worker configuration, build arguments or client bundles. |

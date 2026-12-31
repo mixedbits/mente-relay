@@ -46,3 +46,30 @@ test("simulator TLS checks the Worker without granting room access", { timeout: 
     socket.terminate();
   }
 });
+
+test(
+  "simulator wake signals are platform specific and never carry lesson data",
+  { timeout: 20000 },
+  async (t) => {
+    const issuer = await newIdentity();
+    const requested: string[] = [];
+    const server = await simulator(issuer.publicKey, 0, (platform) => {
+      requested.push(platform);
+      return platform === "ios";
+    });
+    t.after(server.close);
+    const { connect } = await import("node:tls");
+    for (const platform of ["ios", "android"]) {
+      const socket = connect({
+        host: "127.0.0.1",
+        port: server.port,
+        ca: new X509Certificate(server.der).toString(),
+        ALPNProtocols: ["mr17-" + platform],
+      });
+      const response = [];
+      for await (const chunk of socket) response.push(...chunk);
+      assert.deepEqual(response, [platform === "ios" ? 1 : 0]);
+    }
+    assert.deepEqual(requested, ["ios", "android"]);
+  },
+);

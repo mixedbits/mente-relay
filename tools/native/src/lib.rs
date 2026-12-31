@@ -1,4 +1,4 @@
-//! One disposable simulator scan and immediate return. No mobile key persistence.
+//! Local simulator scan and authenticated return. The host owns credential storage.
 #![cfg(unix)]
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use menterelay_channel::snapshot;
@@ -21,18 +21,25 @@ use zeroize::Zeroizing;
 const ORIGIN: &str = "wss://relay.invalid";
 type Socket = WebSocket<StreamOwned<ClientConnection, TcpStream>>;
 
-fn connect(cert: &[u8], token: &[u8]) -> Result<Socket> {
+fn pinned(cert: &[u8], wake: bool) -> Result<StreamOwned<ClientConnection, TcpStream>> {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.to_vec()))?;
     #[expect(
         deprecated,
         reason = "Ring is used only for disposable loopback simulator TLS"
     )]
-    let config =
+    let mut config =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
+    if wake {
+        config.alpn_protocols = vec![if cfg!(target_os = "android") {
+            b"mr17-android".to_vec()
+        } else {
+            b"mr17-ios".to_vec()
+        }];
+    }
     let mut tls = ClientConnection::new(Arc::new(config), "127.0.0.1".try_into()?)?;
     let timeout = Duration::from_secs(6);
     let mut tcp = TcpStream::connect_timeout(&"127.0.0.1:8787".parse()?, timeout)?;
@@ -49,6 +56,11 @@ fn connect(cert: &[u8], token: &[u8]) -> Result<Socket> {
     {
         return Err("Wrong local certificate".into());
     }
+    Ok(StreamOwned::new(tls, tcp))
+}
+
+fn connect(cert: &[u8], token: &[u8]) -> Result<Socket> {
+    let stream = pinned(cert, false)?;
     let mut request = "wss://127.0.0.1:8787/".into_client_request()?;
     let mut auth = Zeroizing::new(String::from("Bearer "));
     for b in token {
@@ -61,9 +73,8 @@ fn connect(cert: &[u8], token: &[u8]) -> Result<Socket> {
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(16384))
         .max_frame_size(Some(16384));
-    let (socket, reply) =
-        tungstenite::client::client_with_config(request, StreamOwned::new(tls, tcp), Some(config))
-            .map_err(|_| "Admission denied")?;
+    let (socket, reply) = tungstenite::client::client_with_config(request, stream, Some(config))
+        .map_err(|_| "Admission denied")?;
     if reply
         .headers()
         .get("Sec-WebSocket-Protocol")
@@ -108,8 +119,27 @@ fn verify(envelope: &[u8], role: u8, channel: &[u8; 32]) -> Result<()> {
     )?;
     Ok(())
 }
-fn fetch(dir: &Path) -> Result<Vec<u8>> {
+fn fetch(dir: &Path, credential: &[u8]) -> Result<Vec<u8>> {
     let path = dir.join("simulator.pipe");
+    if !credential.is_empty() && credential.len() != 32 {
+        return Err("Invalid credential".into());
+    }
+    if !path.exists() && !credential.is_empty() {
+        let cert = std::fs::read(dir.join("simulator.der"))?;
+        let mut wake = pinned(&cert, true)?;
+        let mut accepted = [0u8];
+        wake.read_exact(&mut accepted)?;
+        if accepted != [1] {
+            return Err("Desktop unavailable".into());
+        }
+        let started = Instant::now();
+        while !path.exists() {
+            if started.elapsed() > Duration::from_secs(8) {
+                return Err("Desktop unavailable".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
     let mut pipe = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -145,7 +175,11 @@ fn fetch(dir: &Path) -> Result<Vec<u8>> {
     let id = &invite[180..196];
     let device = Device::generate()?;
     let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::fill(&mut *seed)?;
+    if credential.is_empty() {
+        getrandom::fill(&mut *seed)?;
+    } else {
+        seed.copy_from_slice(credential);
+    }
     let key = SigningKey::from_bytes(&seed);
     let mut ws = connect(&cert, invite)?;
     if !receive(&mut ws, &[5])?.is_empty() {
@@ -206,7 +240,12 @@ fn fetch(dir: &Path) -> Result<Vec<u8>> {
     if channel.open(&receive(&mut ws, &[&[11u8][..], &id].concat())?)? != id {
         return Err("Return rejected".into());
     }
-    send(&mut ws, 16, &id, &channel.seal(b"library-v1")?)?;
+    let request: &[u8] = if credential.is_empty() {
+        b"library-v1"
+    } else {
+        b"library-saved-v1"
+    };
+    send(&mut ws, 16, &id, &channel.seal(request)?)?;
     let control = [&[16u8][..], &id].concat();
     let bulk = [&[17u8][..], &id].concat();
     let size = snapshot::length(&channel.open(&receive(&mut ws, &control)?)?)?;
@@ -224,14 +263,16 @@ fn fetch(dir: &Path) -> Result<Vec<u8>> {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_mixedbits_openmente_mobile_NativeRelay_fetch(
+pub extern "system" fn Java_io_mixedbits_openmente_mobile_NativeRelay_library(
     mut env: jni::JNIEnv,
     _: jni::objects::JObject,
     directory: jni::objects::JString,
+    credential: jni::objects::JByteArray,
 ) -> jni::sys::jbyteArray {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let path: String = env.get_string(&directory).ok()?.into();
-        let bytes = fetch(Path::new(&path)).ok()?;
+        let seed = Zeroizing::new(env.convert_byte_array(credential).ok()?);
+        let bytes = fetch(Path::new(&path), &seed).ok()?;
         Some(env.byte_array_from_slice(&bytes).ok()?.into_raw())
     }))
     .ok()
@@ -240,12 +281,15 @@ pub extern "system" fn Java_io_mixedbits_openmente_mobile_NativeRelay_fetch(
 }
 
 /// # Safety
+/// The credential must be empty or point to 32 readable bytes.
 /// The caller supplies a valid NUL-terminated cache path and a writable capacity-byte output.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn om_simulator_library(
+pub unsafe extern "C" fn om_simulator_snapshot(
     directory: *const libc::c_char,
     output: *mut u8,
     capacity: usize,
+    credential: *const u8,
+    credential_len: usize,
 ) -> usize {
     if directory.is_null() || output.is_null() {
         return 0;
@@ -254,7 +298,14 @@ pub unsafe extern "C" fn om_simulator_library(
         let path = unsafe { std::ffi::CStr::from_ptr(directory) }
             .to_str()
             .ok()?;
-        let data = fetch(Path::new(path)).ok()?;
+        let seed = if credential_len == 0 {
+            &[][..]
+        } else if !credential.is_null() && credential_len == 32 {
+            unsafe { std::slice::from_raw_parts(credential, credential_len) }
+        } else {
+            return None;
+        };
+        let data = fetch(Path::new(path), seed).ok()?;
         if data.len() > capacity {
             return None;
         }
@@ -305,7 +356,7 @@ mod tests {
         let path = dir.join("simulator.pipe");
         std::fs::write(&path, []).unwrap();
         assert_eq!(
-            fetch(&dir).unwrap_err().to_string(),
+            fetch(&dir, &[]).unwrap_err().to_string(),
             "Wrong provisioning source"
         );
         std::fs::remove_file(path).unwrap();
