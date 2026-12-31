@@ -161,3 +161,13 @@ Use the [operating procedure](OPERATIONS.md) to drain new admissions while lesso
 ## Release readiness
 
 The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, physical device support and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+
+### Wired iPhone preview (MR17)
+
+For a private Mac and a paired, unlocked development iPhone only. Install the matching OpenMente USB debug build first. Check the active desktop learner, connect the cable and use the physical UDID from Xcode.
+
+```sh
+OM_LOCAL_CARD=lessons npm run dev -- "iphone:$IPHONE_UDID"
+```
+
+This relaunches the app and sends a fresh read-only snapshot. This development-only reader hides its in-memory view while inactive. Return within one minute of the last successful check to resume after a fresh pinned connection check. Repeat the command after expiry, force quit, disconnect, learner changes or to refresh content. Stop with Ctrl+C. Opening the icon independently shows samples. No permanent phone approval, grading or writes. Requires macOS with Xcode command line tools and Python 3. USB sessions are independent of saved simulator approvals.

@@ -4,7 +4,7 @@ use super::Socket;
 use ed25519_dalek::SigningKey;
 use menterelay_lab::{Device, Mode, Result, Role, admission::DesktopPass, pairing::Pending};
 use std::{
-    io::Write,
+    io::{Read, Write},
     process::{Command, Stdio},
     time::Duration,
 };
@@ -55,14 +55,18 @@ pub(super) fn preview(
     };
     let target = std::env::args().nth(3).ok_or("Missing simulator")?;
     let (platform, id) = target.split_once(':').ok_or("Missing simulator ID")?;
-    if !matches!(platform, "ios" | "android")
+    if !matches!(platform, "ios" | "android" | "iphone")
         || id.is_empty()
         || id.starts_with('-')
         || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
         return Err("Invalid simulator".into());
     }
-    let (mode, expected) = approval_for(approval)?;
+    let (mode, mut expected) = approval_for(approval)?;
+    let usb = platform == "iphone";
+    if usb && mode != "once" {
+        return Err("USB requires fresh approval".into());
+    }
     let mut invite = pass.invite(&key, &device.public, clock(&mut ws)?)?;
     let room = invite.envelope[196..228].try_into()?;
     let scan: [u8; 16] = invite.envelope[180..196].try_into()?;
@@ -72,10 +76,18 @@ pub(super) fn preview(
     }
     let mut secret = Zeroizing::new([0u8; 32]);
     getrandom::fill(&mut *secret)?;
-    let mut provision = Command::new("../open-mente-mobile/scripts/pair-simulator.sh")
-        .args([platform, id, mode])
+    let mut command = if usb {
+        let mut cmd = Command::new("/usr/bin/python3");
+        cmd.args(["-I", "tools/local/iphone.py", id]);
+        cmd
+    } else {
+        let mut cmd = Command::new("../open-mente-mobile/scripts/pair-simulator.sh");
+        cmd.args([platform, id, mode]);
+        cmd
+    };
+    let mut provision = command
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(if usb { Stdio::piped() } else { Stdio::null() })
         .spawn()?;
     {
         let mut pipe = provision.stdin.take().ok_or("Missing pipe")?;
@@ -83,7 +95,15 @@ pub(super) fn preview(
         pipe.write_all(&device.public)?;
         pipe.write_all(&*secret)?;
     }
-    if !provision.wait()?.success() {
+    if usb {
+        let mut signer = [0; 32];
+        provision
+            .stdout
+            .take()
+            .ok_or("Missing USB pipe")?
+            .read_exact(&mut signer)?;
+        expected = Some(signer);
+    } else if !provision.wait()?.success() {
         return Err("Simulator handoff failed".into());
     }
     ws.get_mut()
@@ -129,7 +149,7 @@ pub(super) fn preview(
     let mut channel = hs.finish(&record.channel)?;
     record.check_return(learner, &id, &channel.open(&read(&mut ws, &prefix)?)?)?;
     send(&mut ws, 11, &id, &channel.seal(&id)?)?;
-    let expected_request: &[u8] = if mode == "once" {
+    let expected_request: &[u8] = if mode == "once" && !usb {
         b"library-v1"
     } else {
         b"library-saved-v1"

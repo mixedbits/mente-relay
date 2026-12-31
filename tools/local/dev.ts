@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { issue, newIdentity } from "./fixture-issuer.ts";
 import { simulator } from "./simulator.ts";
 
+const phonePattern = /^iphone:[A-Fa-f0-9]{8}-[A-Fa-f0-9]{16}$/;
 async function preview(
   target: string,
   signal: AbortSignal,
@@ -15,11 +16,15 @@ async function preview(
   binding: string,
   issuer: CryptoKey,
   worker: { port: number; origin: string },
+  usb?: { port: number; der: Buffer },
 ) {
-  if (!targetPattern.test(target)) throw new Error("Select a simulator");
+  if (!(usb ? phonePattern : targetPattern).test(target)) throw new Error("Select a simulator");
   const desktop = spawn("target/debug/desktop-check", ["--native", "--worker", target], {
     stdio: ["pipe", "pipe", "inherit"],
     timeout: 45000,
+    env: usb
+      ? { ...process.env, OM_USB_PORT: String(usb.port), OM_USB_CERT: usb.der.toString("base64") }
+      : process.env,
   });
   const cancel = () => {
     desktop.kill();
@@ -82,7 +87,12 @@ async function run() {
     return;
   }
   const targets = trusted?.devices.map((d) => d.target) ?? args;
-  if (targets.some((t) => !targetPattern.test(t)) || new Set(targets.map(platform)).size !== targets.length)
+  const usb = action === "once" && targets.length === 1 && phonePattern.test(targets[0]!);
+  if (usb && process.env.OM_LOCAL_CARD !== "lessons") throw new Error("USB requires explicit lessons mode");
+  if (
+    !usb &&
+    (targets.some((t) => !targetPattern.test(t)) || new Set(targets.map(platform)).size !== targets.length)
+  )
     throw new Error("Select one simulator per platform");
   let binding = trusted?.binding ?? "synthetic";
   if (!resume && targets.length && process.env.OM_LOCAL_CARD !== undefined) {
@@ -116,27 +126,41 @@ async function run() {
     revoke();
     return false;
   };
+  let heartbeat: ReturnType<typeof setTimeout> | undefined;
+  function armWatchdog() {
+    clearTimeout(heartbeat);
+    heartbeat = setTimeout(() => {
+      console.log("Wired session ended.");
+      revoke();
+    }, 60000);
+  }
   const server = await simulator(
     issuer.publicKey,
-    8787,
-    persistent
+    usb ? 0 : 8787,
+    usb
       ? (os) => {
-          const match = trusted?.devices.find((d) => platform(d.target) === os);
-          if (!enabled || !match || !connected.has(os) || active.has(os) || !current()) return false;
-          active.add(os);
-          void preview(
-            match.target,
-            activity.signal,
-            "wake:" + match.signing,
-            binding,
-            issuer.privateKey,
-            server.worker,
-          )
-            .catch(() => console.error("Reconnect rejected. Check device approval."))
-            .finally(() => active.delete(os));
+          if (os !== "ios") return false;
+          armWatchdog();
           return true;
         }
-      : undefined,
+      : persistent
+        ? (os) => {
+            const match = trusted?.devices.find((d) => platform(d.target) === os);
+            if (!enabled || !match || !connected.has(os) || active.has(os) || !current()) return false;
+            active.add(os);
+            void preview(
+              match.target,
+              activity.signal,
+              "wake:" + match.signing,
+              binding,
+              issuer.privateKey,
+              server.worker,
+            )
+              .catch(() => console.error("Reconnect rejected. Check device approval."))
+              .finally(() => active.delete(os));
+            return true;
+          }
+        : undefined,
   );
   const path = "target/simulator.der";
   const guard =
@@ -145,6 +169,7 @@ async function run() {
       : spawn(process.execPath, ["../open-mente/packages/gateway/scripts/local-mobile.ts", "--watch"], {
           stdio: ["pipe", "pipe", "ignore"],
         });
+  let closing = false;
   const closed = guard && once(guard, "exit");
   try {
     if (guard) {
@@ -157,13 +182,17 @@ async function run() {
       stop,
       revoked,
       ...(closed
-        ? [closed.then(() => console.log("Desktop selection changed. Closing local preview."))]
+        ? [
+            closed.then(() => {
+              if (!closing) console.log("Desktop selection unavailable. Closing local preview.");
+            }),
+          ]
         : []),
       server.worker.done.then(() => {
         throw new Error("Worker stopped");
       }),
     ]);
-    await writeFile(path, server.der, { mode: 0o600 });
+    if (!usb) await writeFile(path, server.der, { mode: 0o600 });
     const approvals: Trust["devices"] = [];
     let completed = 0;
     if (resume) monitor = setInterval(current, 2000);
@@ -172,20 +201,41 @@ async function run() {
       end,
       async () => {
         await runDemo("--test-lesson", true, issuer, server.worker);
-        console.log("Local MenteRelay listening on port 8787. Ctrl+C to stop.");
+        console.log(
+          usb
+            ? "Preparing wired iPhone session."
+            : "Local MenteRelay listening on port 8787. Ctrl+C to stop.",
+        );
       },
       async (target, signal) => {
         try {
           const saved = trusted?.devices.find((d) => d.target === target);
           if (resume && (!saved || !current())) return;
           const approval = saved ? "return:" + saved.signing : remember ? "remember" : "once";
-          const signing = await preview(target, signal, approval, binding, issuer.privateKey, server.worker);
+          const signing = await preview(
+            target,
+            signal,
+            approval,
+            binding,
+            issuer.privateKey,
+            server.worker,
+            usb ? server : undefined,
+          );
           if (signal.aborted) return;
+          if (usb) armWatchdog();
           connected.add(platform(target));
           if (signing) approvals.push({ target, signing });
         } catch {
+          if (usb) {
+            process.exitCode = 1;
+            revoke();
+          }
           if (!signal.aborted)
-            console.error("Local pairing failed. Check simulator selection, storage and native builds.");
+            console.error(
+              usb
+                ? "Check the USB cable, unlocked iPhone and installed debug reader."
+                : "Local pairing failed. Check simulator selection, storage and native builds.",
+            );
         }
         if (++completed === targets.length && persistent && !signal.aborted) {
           if (!connected.size) {
@@ -212,11 +262,13 @@ async function run() {
       },
     );
   } finally {
+    closing = true;
     enabled = false;
     activity.abort();
     clearInterval(monitor);
+    clearTimeout(heartbeat);
     guard?.kill();
-    await rm(path, { force: true });
+    if (!usb) await rm(path, { force: true });
     await server.close();
   }
 }

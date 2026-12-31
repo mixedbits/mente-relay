@@ -42,6 +42,9 @@ fn pinned(cert: &[u8], wake: bool) -> Result<StreamOwned<ClientConnection, TcpSt
     }
     let mut tls = ClientConnection::new(Arc::new(config), "127.0.0.1".try_into()?)?;
     let timeout = Duration::from_secs(6);
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    let mut tcp = usb::next()?;
+    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
     let mut tcp = TcpStream::connect_timeout(&"127.0.0.1:8787".parse()?, timeout)?;
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(timeout))?;
@@ -168,6 +171,9 @@ fn fetch(dir: &Path, credential: &[u8]) -> Result<Vec<u8>> {
     drop(pipe);
     std::fs::remove_file(path)?;
     let cert = std::fs::read(dir.join("simulator.der"))?;
+    exchange(scan, cert, credential)
+}
+fn exchange(scan: Zeroizing<[u8; 436]>, cert: Vec<u8>, credential: &[u8]) -> Result<Vec<u8>> {
     let invite = &scan[..372];
     let desktop: [u8; 32] = scan[372..404].try_into()?;
     verify(invite, 2, &Sha256::digest(desktop).into())?;
@@ -361,5 +367,86 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+}
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+mod usb {
+    use super::*;
+    use std::{net::TcpListener, sync::OnceLock};
+    static LISTENER: OnceLock<TcpListener> = OnceLock::new();
+    static CERT: OnceLock<Vec<u8>> = OnceLock::new();
+
+    fn accept(timeout: Duration) -> Result<TcpStream> {
+        let listener = LISTENER.get().ok_or("USB not started")?;
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            match listener.accept() {
+                Ok((socket, _)) => {
+                    socket.set_nonblocking(false)?;
+                    socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+                    return Ok(socket);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(25))
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err("USB unavailable".into())
+    }
+
+    /// # Safety
+    /// The certificate spans len readable bytes, seed spans 32 readable bytes
+    /// and output spans capacity writable bytes. Called once per debug launch.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn om_usb_snapshot(
+        cert: *const u8,
+        len: usize,
+        seed: *const u8,
+        output: *mut u8,
+        capacity: usize,
+    ) -> usize {
+        if cert.is_null() || seed.is_null() || output.is_null() || !(1..=4096).contains(&len) {
+            return 0;
+        }
+        std::panic::catch_unwind(|| -> Option<usize> {
+            let der = unsafe { std::slice::from_raw_parts(cert, len) }.to_vec();
+            let credential = unsafe { std::slice::from_raw_parts(seed, 32) };
+            let listener = TcpListener::bind("127.0.0.1:28787").ok()?;
+            listener.set_nonblocking(true).ok()?;
+            LISTENER.set(listener).ok()?;
+            CERT.set(der.clone()).ok()?;
+            let mut scan = Zeroizing::new([0u8; 436]);
+            let mut socket = accept(Duration::from_secs(12)).ok()?;
+            socket.read_exact(&mut *scan).ok()?;
+            // Reuse the scan socket for the first pinned connection.
+            FIRST.set(std::sync::Mutex::new(Some(socket))).ok()?;
+            let data = exchange(scan, der, credential).ok()?;
+            if data.len() > capacity {
+                return None;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), output, data.len()) };
+            Some(data.len())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+    }
+    static FIRST: OnceLock<std::sync::Mutex<Option<TcpStream>>> = OnceLock::new();
+    pub(super) fn next() -> Result<TcpStream> {
+        if let Some(socket) = FIRST.get().and_then(|m| m.lock().ok()?.take()) {
+            return Ok(socket);
+        }
+        accept(Duration::from_secs(4))
+    }
+    #[unsafe(no_mangle)]
+    pub extern "C" fn om_usb_active() -> bool {
+        let Some(cert) = CERT.get() else { return false };
+        let mut status = [0];
+        pinned(cert, true)
+            .and_then(|mut stream| Ok(stream.read_exact(&mut status)?))
+            .is_ok()
+            && status == [1]
     }
 }
