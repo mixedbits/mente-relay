@@ -275,3 +275,11 @@ Both simulator clients must be rebuilt together. No new Worker messages or
 production admission paths. Existing non-native clients are unchanged.
 
 For a local read the launcher requests a random, per-launch learner and workspace binding from the desktop gateway over a private pipe. This value stays off the relay network. The gateway checks it in a read-only transaction and again before returning the export. A separate watcher ends the entire local run if the selection changes. This mechanism is for debugging on a single owner's machine. It does not replace desktop confirmation or durable device identity.
+
+### MR17 local simulator trust
+
+Only an explicit `--remember` launch approves a new installation. The existing private simulator pipe stands in for the first QR scan. The mobile endpoint keeps a signing seed in platform-protected storage with a separate installation marker. It still generates fresh Noise keys, invitations, grants and proofs for each transfer. The desktop records the verified signing public key, target and workspace binding in the macOS login Keychain. Records are confined to a single local development set and excluded from study backups.
+
+On `--resume` the desktop requires the same binding and signing key before issuing a new grant. A relaunched app can ask the local launcher to deliver a fresh scan by negotiating ALPN `mr17-ios` or `mr17-android` on the pinned TLS listener. This handshake carries no credentials or content and grants no access. Only a configured target that authenticated at startup can receive a reconnect pipe. The encrypted request in this mode is `library-saved-v1` so an older disposable client cannot be accidentally enrolled. The desktop compares the verified phone signer before issuing a grant and stores the public key only after completing the transfer. The listener coalesces duplicate requests. No new Worker opcode. Existing disposable previews remain the default.
+
+Lost storage, a changed installation or a mismatched key requires explicit approval again. Revocation invalidates the local session and clears private screens on their next listener check. Stop and restart with the remaining approvals. This is simulator-only trust on a controlled Mac. A physical-device rollout still needs a QR flow, backup and restore testing and independent security review.

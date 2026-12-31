@@ -118,7 +118,17 @@ fn run() -> menterelay_lab::Result<()> {
     if mode_arg.as_deref() == Some("--native") {
         let mut binding = Zeroizing::new(String::new());
         stdin.by_ref().take(100).read_line(&mut binding)?;
-        return native::preview(ws, channel, pass, key, &origin, binding.trim());
+        let mut approval = String::new();
+        stdin.by_ref().take(72).read_line(&mut approval)?;
+        return native::preview(
+            ws,
+            channel,
+            pass,
+            key,
+            &origin,
+            binding.trim(),
+            approval.trim(),
+        );
     }
     const LEARNER: u64 = 1;
     let mut session = returning::Session {

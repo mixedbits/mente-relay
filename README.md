@@ -57,7 +57,7 @@ Follow the [mobile simulator instructions](https://github.com/mixedbits/open-men
 npm run dev -- "ios:$IOS_ID" "android:$ANDROID_SERIAL"
 ```
 
-Omit either target to run one. Each selected simulator gets its own disposable desktop and invitation over an app-private pipe. The Rust endpoints pair, reconnect and exchange one encrypted class preview from an isolated, synthetic OpenMente store. Look for **Received from local desktop** on each screen. Restart the command for another preview. There is no background sync or persistent device trust.
+Omit either target to run one. Each selected simulator gets its own disposable desktop and invitation over an app-private pipe. The Rust endpoints pair, reconnect and exchange one encrypted class preview from an isolated, synthetic OpenMente store. Look for **Received from local desktop** on each screen. Restart the command for another preview. This default mode uses disposable approvals.
 
 ### Full local lessons
 
@@ -73,9 +73,27 @@ OM_LOCAL_CARD=lessons npm run dev -- "ios:$IOS_ID" "android:$ANDROID_SERIAL"
 
 The gateway uses `OPENMENTE_HOME` or the default local home. It opens the SQLite database read-only, binds the launch to one learner, and selects text from active, ready and completed sessions in active classes. The desktop endpoint encrypts whole lessons up to a **1 MiB total**. A lesson that cannot fit is skipped and counted. Both endpoints must use the same [snapshot protocol](PROTOCOL.md#simulator-lesson-snapshot-mr18--mr20). Use `OM_LOCAL_CARD=read-only` for a single review card instead.
 
-Keep the launcher running. The desktop watcher checks the active learner every two seconds. If the selected learner changes or becomes unavailable, the listener closes. The debug readers check the pinned local listener every three seconds and return to sample classes when it stops. These are best-effort simulator checks. A switch between polls can go undetected and a suspended app can take longer to clear. Stop the launcher and close the apps before handing the device to anyone else. Changes to lesson content require another launch. There is no persistent pairing, grading or writing to the study database.
+Keep the launcher running. The desktop watcher checks the active learner every two seconds. If the selected learner changes or becomes unavailable, the listener closes. The debug readers check the pinned local listener every three seconds and return to sample classes when it stops. These are best-effort simulator checks. A switch between polls can go undetected and a suspended app can take longer to clear. Stop the launcher and close the apps before handing the device to anyone else. Changes to lesson content require another launch. The preview never grades or writes to the study database.
 
 The simulator crate uses rustls with ring for local TLS, tungstenite for WebSockets, libc for nonblocking pipe access and JNI for Android. Only the debug workflow links these bindings. The Worker still handles opaque packets.
+
+### Remember local simulators
+
+Use only on a private Mac with matching local debug builds. Start the simulators and confirm the selected learner first. The first command explicitly approves one installation per platform. Omit an unused target. To test against the synthetic single lesson, omit `OM_LOCAL_CARD=lessons` from both commands.
+
+```sh
+OM_LOCAL_CARD=lessons npm run dev -- --remember "ios:$IOS_ID" "android:$ANDROID_SERIAL"
+```
+
+Leave the launcher running. Close and reopen an approved app to fetch a new encrypted snapshot. After stopping the launcher with Ctrl+C, run this command in the same workspace to resume without entering device IDs.
+
+```sh
+OM_LOCAL_CARD=lessons npm run dev -- --resume
+```
+
+From a second terminal in the relay checkout, use `npm run dev -- --devices` to list approved platforms. Use `npm run dev -- --forget ios`, `--forget android` or `--forget all` to revoke access. Any change ends the current listener. Resume the remaining approvals. To replace or add an installation, forget the set and explicitly approve the intended set again. Use a new approval after reinstall, restore, a missing key or workspace changes. Concurrent trust edits fail closed. Retry after the other command finishes.
+
+The simulator pipe replaces scanning a QR code in this local workflow. macOS Keychain holds the approved public keys, target selection and learner binding. iOS uses a device-only Keychain item and a separate installation marker excluded from backup. Android wraps its signing seed with an Android Keystore AES-GCM key and stores the ciphertext in the no-backup directory. The relay Worker sees no private keys. New Noise keys, invitations and grants are generated for each transfer. The local launcher checks revocation every two seconds. Polling can miss brief changes and suspended apps may clear later. Stop testing before sharing a device. Physical-device pairing and production recovery remain separate work.
 
 ## Try it
 

@@ -38,18 +38,32 @@ function identity() {
   return { key: pem, cert: cert.toString(), der: cert.raw };
 }
 
-export async function simulator(issuer: CryptoKey, port: 0 | 8787 = 0) {
+export async function simulator(issuer: CryptoKey, port: 0 | 8787 = 0, wake?: (platform: string) => boolean) {
   const { key, cert, der } = identity();
   const sockets = new Set<Socket>();
   const worker = await listenWorker(issuer, true);
-  const tls = createServer({ key, cert, minVersion: "TLSv1.2", handshakeTimeout: 5000 }, (client) => {
-    const upstream = connect(worker.port, "127.0.0.1");
-    client.on("error", () => upstream.destroy());
-    upstream.on("error", () => client.destroy());
-    client.on("close", () => upstream.destroy());
-    upstream.on("close", () => client.destroy());
-    client.pipe(upstream).pipe(client);
-  });
+  const tls = createServer(
+    {
+      key,
+      cert,
+      ...(wake ? { ALPNProtocols: ["http/1.1", "mr17-ios", "mr17-android"] } : {}),
+      minVersion: "TLSv1.2",
+      handshakeTimeout: 5000,
+    },
+    (client) => {
+      if (wake && (client.alpnProtocol === "mr17-ios" || client.alpnProtocol === "mr17-android")) {
+        client.on("error", () => client.destroy());
+        client.end(Buffer.from([wake(client.alpnProtocol.slice(5)) ? 1 : 0]));
+        return;
+      }
+      const upstream = connect(worker.port, "127.0.0.1");
+      client.on("error", () => upstream.destroy());
+      upstream.on("error", () => client.destroy());
+      client.on("close", () => upstream.destroy());
+      upstream.on("close", () => client.destroy());
+      client.pipe(upstream).pipe(client);
+    },
+  );
   tls.maxConnections = 32;
   tls.on("connection", (socket) => {
     sockets.add(socket);

@@ -36,6 +36,7 @@ pub(super) fn preview(
     key: SigningKey,
     origin: &str,
     binding: &str,
+    approval: &str,
 ) -> Result<()> {
     let (learner, script) = match std::env::var("OM_LOCAL_CARD").as_deref() {
         Ok("lessons" | "read-only")
@@ -61,6 +62,7 @@ pub(super) fn preview(
     {
         return Err("Invalid simulator".into());
     }
+    let (mode, expected) = approval_for(approval)?;
     let mut invite = pass.invite(&key, &device.public, clock(&mut ws)?)?;
     let room = invite.envelope[196..228].try_into()?;
     let scan: [u8; 16] = invite.envelope[180..196].try_into()?;
@@ -71,7 +73,7 @@ pub(super) fn preview(
     let mut secret = Zeroizing::new([0u8; 32]);
     getrandom::fill(&mut *secret)?;
     let mut provision = Command::new("../open-mente-mobile/scripts/pair-simulator.sh")
-        .args([platform, id])
+        .args([platform, id, mode])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()?;
@@ -108,6 +110,7 @@ pub(super) fn preview(
     let mut record = None;
     Pending::verify(invite, learner, peer, hash, &proof)?.decide(true, learner, &mut record)?;
     let record = record.ok_or("Approval required")?;
+    verify_device(expected, record.signing)?;
     send(&mut ws, 8, &[], &record.signing)?;
     if !read(&mut ws, &[8])?.is_empty() {
         return Err("Registration denied".into());
@@ -126,7 +129,12 @@ pub(super) fn preview(
     let mut channel = hs.finish(&record.channel)?;
     record.check_return(learner, &id, &channel.open(&read(&mut ws, &prefix)?)?)?;
     send(&mut ws, 11, &id, &channel.seal(&id)?)?;
-    if channel.open(&read(&mut ws, &[&[16u8][..], &id].concat())?)? != b"library-v1" {
+    let expected_request: &[u8] = if mode == "once" {
+        b"library-v1"
+    } else {
+        b"library-saved-v1"
+    };
+    if channel.open(&read(&mut ws, &[&[16u8][..], &id].concat())?)? != expected_request {
         return Err("Unexpected request".into());
     }
     let mut exporter = Command::new("node")
@@ -159,5 +167,61 @@ pub(super) fn preview(
     }
     send(&mut ws, 16, &id, &channel.seal(b"done")?)?;
     ws.close(None)?;
+    if mode == "remember" {
+        // The private launcher pipe receives only the verified public key.
+        for byte in record.signing {
+            print!("{byte:02x}");
+        }
+        println!();
+    }
     Ok(())
+}
+
+fn approval_for(approval: &str) -> Result<(&str, Option<[u8; 32]>)> {
+    let result = match approval {
+        "once" | "remember" => (approval, None),
+        other => {
+            let (action, hex) = other.split_once(':').ok_or("Missing device approval")?;
+            if !matches!(action, "return" | "wake") || hex.len() != 64 || !hex.is_ascii() {
+                return Err("Invalid approval".into());
+            }
+            let mut bytes = [0u8; 32];
+            for (i, b) in bytes.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)?;
+            }
+            (action, Some(bytes))
+        }
+    };
+
+    Ok(result)
+}
+fn verify_device(expected: Option<[u8; 32]>, actual: [u8; 32]) -> Result<()> {
+    if expected.is_some_and(|saved| saved != actual) {
+        return Err("Device approval required".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn return_requires_the_enrolled_signer() {
+        for action in ["return", "wake"] {
+            let approval = format!("{action}:{}", "0a".repeat(32));
+            let (_, key) = approval_for(&approval).unwrap();
+            assert!(verify_device(key, [10; 32]).is_ok());
+            assert!(verify_device(key, [11; 32]).is_err());
+        }
+        for invalid in [
+            "",
+            "return",
+            "return:",
+            "wake:11",
+            "remember:abcd",
+            "fallback",
+        ] {
+            assert!(approval_for(invalid).is_err());
+        }
+    }
 }
