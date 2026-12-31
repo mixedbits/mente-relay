@@ -1,5 +1,5 @@
 [workspace]
-members = ["channel", "tools/desktop"]
+members = ["channel", "tools/desktop", "tools/native"]
 resolver = "3"
 
 [workspace.dependencies]

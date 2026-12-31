@@ -1,0 +1,16 @@
+architecture "OpenMente  •  Local lesson preview"
+group desktop "Desktop workspace"
+group relay "Loopback only"
+group mobile "iOS Simulator or Android emulator"
+node db "SQLite" kind=database group=desktop note="Active learner only"
+node export "Gateway export" kind=api group=desktop note="Read-only snapshot"
+node host "Rust desktop" kind=auth group=desktop note="Pair and encrypt"
+node worker "Local Worker" kind=gateway group=relay note="Forward opaque chunks"
+node client "Rust phone" kind=auth group=mobile note="Verify and decrypt"
+node reader "Lesson reader" kind=mobile group=mobile note="KaTeX and FigureFactory"
+edge db export
+edge export host Pipe
+edge host worker
+edge worker client WSS
+edge client reader Memory
+caption "The watcher stops the local relay when it detects a learner change."

@@ -51,7 +51,31 @@ Use Node 24, stable Rust and OpenSSL 3 on PATH. From the repository root run `np
 
 The command starts local workerd on an ephemeral loopback port. A synthetic Rust desktop and phone exercise pairing and interrupted receipt recovery through that Worker. Expect one grade. Once the check passes, the command writes a disposable public certificate to `target/simulator.der` and reports readiness on loopback port 8787. The TLS private key stays in memory. Never expose this development listener or use real credentials.
 
-Follow the [mobile simulator instructions](https://github.com/mixedbits/open-mente-mobile#check-a-local-relay) after each restart. The certificate lasts one day. Only the local adapter answers the [readiness check](PROTOCOL.md#local-simulator-transport-mr16-preparation). Native phone pairing and desktop class sync remain separate work.
+Follow the [mobile simulator instructions](https://github.com/mixedbits/open-mente-mobile#check-a-local-relay) after each restart. The certificate lasts one day. Only the local adapter answers the [readiness check](PROTOCOL.md#local-simulator-transport-mr16-preparation). To pair local debug clients, follow the [native preview setup](https://github.com/mixedbits/open-mente-mobile#local-desktop-preview) before starting the listener. Use only trusted sibling checkouts. This command executes scripts from both open-mente and open-mente-mobile.
+
+```sh
+npm run dev -- "ios:$IOS_ID" "android:$ANDROID_SERIAL"
+```
+
+Omit either target to run one. Each selected simulator gets its own disposable desktop and invitation over an app-private pipe. The Rust endpoints pair, reconnect and exchange one encrypted class preview from an isolated, synthetic OpenMente store. Look for **Received from local desktop** on each screen. Restart the command for another preview. There is no background sync or persistent device trust.
+
+### Full local lessons
+
+![The desktop reads one learner’s lessons, encrypts the snapshot and sends it through the loopback Worker to a native reader.](docs/local-reader.svg)
+
+[Edit the local architecture in FigureScript](docs/local-reader.figurescript)
+
+The default preview stays synthetic. On a private development machine with explicit authorization from the desktop owner, use the following command for a read-only snapshot of the selected learner. Use only the intended simulator IDs and trusted sibling checkouts.
+
+```sh
+OM_LOCAL_CARD=lessons npm run dev -- "ios:$IOS_ID" "android:$ANDROID_SERIAL"
+```
+
+The gateway uses `OPENMENTE_HOME` or the default local home. It opens the SQLite database read-only, binds the launch to one learner, and selects text from active, ready and completed sessions in active classes. The desktop endpoint encrypts whole lessons up to a **1 MiB total**. A lesson that cannot fit is skipped and counted. Both endpoints must use the same [snapshot protocol](PROTOCOL.md#simulator-lesson-snapshot-mr18--mr20). Use `OM_LOCAL_CARD=read-only` for a single review card instead.
+
+Keep the launcher running. The desktop watcher checks the active learner every two seconds. If the selected learner changes or becomes unavailable, the listener closes. The debug readers check the pinned local listener every three seconds and return to sample classes when it stops. These are best-effort simulator checks. A switch between polls can go undetected and a suspended app can take longer to clear. Stop the launcher and close the apps before handing the device to anyone else. Changes to lesson content require another launch. There is no persistent pairing, grading or writing to the study database.
+
+The simulator crate uses rustls with ring for local TLS, tungstenite for WebSockets, libc for nonblocking pipe access and JNI for Android. Only the debug workflow links these bindings. The Worker still handles opaque packets.
 
 ## Try it
 
@@ -118,4 +142,4 @@ Use the [operating procedure](OPERATIONS.md) to drain new admissions while lesso
 
 ## Release readiness
 
-The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, native clients and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.
+The demo exercises encrypted pairing, reconnects and an in-memory grading receipt. The authenticated lesson uses signed admission, pairing and return. Session takeover runs on loopback with two simulated phones. Hosting, physical device support and durable desktop receipts are still pending. The protocol requires security review before a pilot. Keep the demo on loopback and use synthetic data only.

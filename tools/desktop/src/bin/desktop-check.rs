@@ -9,6 +9,8 @@ use std::{
 use tungstenite::{Message, client::IntoClientRequest};
 use zeroize::Zeroizing;
 
+#[path = "desktop-check/native.rs"]
+mod native;
 #[path = "desktop-check/returning.rs"]
 mod returning;
 #[path = "desktop-check/traffic.rs"]
@@ -113,6 +115,11 @@ fn run() -> menterelay_lab::Result<()> {
         return Err("Rejected".into());
     }
     let channel = menterelay_lab::Device::generate()?;
+    if mode_arg.as_deref() == Some("--native") {
+        let mut binding = Zeroizing::new(String::new());
+        stdin.by_ref().take(100).read_line(&mut binding)?;
+        return native::preview(ws, channel, pass, key, &origin, binding.trim());
+    }
     const LEARNER: u64 = 1;
     let mut session = returning::Session {
         learner: LEARNER,

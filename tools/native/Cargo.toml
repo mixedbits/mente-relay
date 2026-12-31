@@ -1,0 +1,21 @@
+[package]
+name = "menterelay-simulator"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+menterelay-channel = { path = "../../channel" }
+ed25519-dalek.workspace = true
+getrandom = { workspace = true, features = ["std"] }
+zeroize.workspace = true
+sha2 = "0.10"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
