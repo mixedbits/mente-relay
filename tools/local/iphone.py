@@ -71,29 +71,49 @@ def bridge(serial):
     sys.stdout.buffer.flush()
     sys.stdout.close()
     while True:
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as server:
-            deadline = time.monotonic() + 8
-            while True:
-                phone = socket.socket(socket.AF_UNIX)
-                if mux(phone, "Connect", DeviceID=identifier, PortNumber=socket.htons(28787))["Number"] == 0:
-                    break
-                phone.close()
-                if time.monotonic() > deadline:
-                    raise TimeoutError()
-                time.sleep(.15)
-            with phone:
-                if scan:
-                    phone.sendall(scan)
-                    scan = None
-                while True:
-                    ready = select.select([phone, server], [], [], 10)[0]
-                    if not ready:
-                        raise TimeoutError()
-                    source = ready[0]
-                    data = source.recv(65536)
-                    if not data:
-                        break
-                    (server if source is phone else phone).sendall(data)
+        with connect_phone(identifier) as phone:
+            if scan:
+                phone.sendall(scan)
+                scan = None
+            forward(phone, port)
+
+
+def connect_phone(identifier):
+    deadline = time.monotonic() + 8
+    while True:
+        phone = socket.socket(socket.AF_UNIX)
+        try:
+            reply = mux(phone, "Connect", DeviceID=identifier, PortNumber=socket.htons(28787))
+            if reply["Number"] == 0:
+                return phone
+        except Exception:
+            phone.close()
+            raise
+        phone.close()
+        if time.monotonic() > deadline:
+            raise TimeoutError()
+        time.sleep(.15)
+
+
+def forward(phone, port):
+    # iOS may suspend the reader. Do not start the Mac's TLS handshake
+    # deadline until a foreground client actually sends its ClientHello.
+    if not select.select([phone], [], [], 65)[0]:
+        raise TimeoutError()
+    hello = phone.recv(65536)
+    if not hello:
+        raise EOFError()
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as server:
+        server.sendall(hello)
+        while True:
+            ready = select.select([phone, server], [], [], 10)[0]
+            if not ready:
+                raise TimeoutError()
+            source = ready[0]
+            data = source.recv(65536)
+            if not data:
+                return
+            (server if source is phone else phone).sendall(data)
 
 
 if __name__ == "__main__":

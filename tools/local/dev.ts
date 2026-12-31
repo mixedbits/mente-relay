@@ -132,7 +132,7 @@ async function run() {
     heartbeat = setTimeout(() => {
       console.log("Wired session ended.");
       revoke();
-    }, 15000);
+    }, 60000);
   }
   const server = await simulator(
     issuer.publicKey,
@@ -169,6 +169,7 @@ async function run() {
       : spawn(process.execPath, ["../open-mente/packages/gateway/scripts/local-mobile.ts", "--watch"], {
           stdio: ["pipe", "pipe", "ignore"],
         });
+  let closing = false;
   const closed = guard && once(guard, "exit");
   try {
     if (guard) {
@@ -181,7 +182,11 @@ async function run() {
       stop,
       revoked,
       ...(closed
-        ? [closed.then(() => console.log("Desktop selection changed. Closing local preview."))]
+        ? [
+            closed.then(() => {
+              if (!closing) console.log("Desktop selection unavailable. Closing local preview.");
+            }),
+          ]
         : []),
       server.worker.done.then(() => {
         throw new Error("Worker stopped");
@@ -257,6 +262,7 @@ async function run() {
       },
     );
   } finally {
+    closing = true;
     enabled = false;
     activity.abort();
     clearInterval(monitor);

@@ -170,4 +170,4 @@ For a private Mac and a paired, unlocked development iPhone only. Install the ma
 OM_LOCAL_CARD=lessons npm run dev -- "iphone:$IPHONE_UDID"
 ```
 
-This relaunches the app and sends a fresh read-only snapshot. Keep it open in the foreground. Repeat the command after backgrounding, disconnecting, changing the learner or refreshing content. Stop with Ctrl+C. Opening the icon independently shows samples. No permanent phone approval, grading or writes. Requires macOS with Xcode command line tools and Python 3. USB sessions are independent of saved simulator approvals.
+This relaunches the app and sends a fresh read-only snapshot. This development-only reader hides its in-memory view while inactive. Return within one minute of the last successful check to resume after a fresh pinned connection check. Repeat the command after expiry, force quit, disconnect, learner changes or to refresh content. Stop with Ctrl+C. Opening the icon independently shows samples. No permanent phone approval, grading or writes. Requires macOS with Xcode command line tools and Python 3. USB sessions are independent of saved simulator approvals.

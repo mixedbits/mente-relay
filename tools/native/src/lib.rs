@@ -377,10 +377,10 @@ mod usb {
     static LISTENER: OnceLock<TcpListener> = OnceLock::new();
     static CERT: OnceLock<Vec<u8>> = OnceLock::new();
 
-    pub(super) fn accept() -> Result<TcpStream> {
+    fn accept(timeout: Duration) -> Result<TcpStream> {
         let listener = LISTENER.get().ok_or("USB not started")?;
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(12) {
+        while start.elapsed() < timeout {
             match listener.accept() {
                 Ok((socket, _)) => {
                     socket.set_nonblocking(false)?;
@@ -418,7 +418,7 @@ mod usb {
             LISTENER.set(listener).ok()?;
             CERT.set(der.clone()).ok()?;
             let mut scan = Zeroizing::new([0u8; 436]);
-            let mut socket = accept().ok()?;
+            let mut socket = accept(Duration::from_secs(12)).ok()?;
             socket.read_exact(&mut *scan).ok()?;
             // Reuse the scan socket for the first pinned connection.
             FIRST.set(std::sync::Mutex::new(Some(socket))).ok()?;
@@ -438,7 +438,7 @@ mod usb {
         if let Some(socket) = FIRST.get().and_then(|m| m.lock().ok()?.take()) {
             return Ok(socket);
         }
-        accept()
+        accept(Duration::from_secs(4))
     }
     #[unsafe(no_mangle)]
     pub extern "C" fn om_usb_active() -> bool {
